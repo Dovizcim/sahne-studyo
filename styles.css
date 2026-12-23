@@ -45,7 +45,7 @@ body {
 .brand small {
   color: #c4b5fd;
   background: #271c47;
-  padding: 2px 6px;
+  padding: 2px 7px;
   border-radius: 99px;
   font-size: 11px;
 }
@@ -188,6 +188,30 @@ button.accent-outline { background: #132038; border-color: var(--accent); color:
 }
 .tool-group { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .tool-group.actions { gap: 5px; }
+
+.crop-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 12px;
+  background: #10151f;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
+  font-size: 12px;
+}
+.crop-bar.active-crop {
+  background: #172136;
+  border-bottom-color: var(--accent);
+}
+.crop-title {
+  font-weight: 600;
+  color: #9ec2ff;
+}
+.crop-info {
+  color: var(--muted);
+  font-size: 11.5px;
+  margin-left: auto;
+}
 
 .zoom-row { display: flex; align-items: center; gap: 4px; }
 .zoom-row span { font-size: 11.5px; min-width: 40px; text-align: center; color: var(--text); }
