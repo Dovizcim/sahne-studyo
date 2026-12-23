@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sahne Stüdyo — Maske & Çizim Aracı</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">Sahne Stüdyo</div>
+    <div class="folder-actions">
+      <button id="btnPickSource" type="button">Kaynak Klasör (downloaded)</button>
+      <button id="btnPickOutput" type="button">Çıktı Klasörü (outputs)</button>
+      <button id="btnRegrant" type="button" class="secondary">İzinleri Yenile</button>
+      <span id="statusText" class="status">Klasör seçilmedi</span>
+    </div>
+  </header>
+
+  <main class="layout">
+    <aside class="panel left">
+      <h2>Kuyruk</h2>
+      <div class="row">
+        <input id="fileInput" type="file" accept="image/*" multiple />
+      </div>
+      <div class="row">
+        <textarea id="urlInput" rows="3" placeholder="Toplu resim URL (satır satır)"></textarea>
+        <button id="btnFetchUrls" type="button">URL Çek</button>
+      </div>
+      <div class="row">
+        <button id="btnScanSource" type="button" class="secondary">Klasörü Tara</button>
+        <span class="hint">Panodan yapıştır: Ctrl+V</span>
+      </div>
+      <ul id="queueList" class="queue"></ul>
+    </aside>
+
+    <section class="stage-wrap">
+      <div class="stage-toolbar">
+        <label>Mod:
+          <select id="toolMode">
+            <option value="brush">Maske Ekle (B)</option>
+            <option value="erase">Maske Sil (E)</option>
+            <option value="pan">Kaydır (Space)</option>
+          </select>
+        </label>
+        <label>Fırça: <input id="brushSize" type="range" min="4" max="120" value="32" /></label>
+        <label>Hayalet BG: <input id="ghostOpacity" type="range" min="0" max="60" value="18" /></label>
+        <label>Önce/Sonra: <input id="splitRange" type="range" min="0" max="100" value="100" /></label>
+      </div>
+      <div class="canvas-box">
+        <canvas id="mainCanvas"></canvas>
+      </div>
+    </section>
+
+    <aside class="panel right">
+      <h2>Filtre & Çıktı</h2>
+      <label>Stil:
+        <select id="styleMode">
+          <option value="clean">Temiz Maske (Şeffaf)</option>
+          <option value="sketch">Sketch / Karakalem</option>
+          <option value="poster">Posterize / Cel</option>
+        </select>
+      </label>
+      <label>Kontrast / Eşik: <input id="styleParam" type="range" min="10" max="240" value="120" /></label>
+      <label>Çizgi Kalınlığı: <input id="edgeWidth" type="range" min="1" max="6" value="2" /></label>
+
+      <div class="export-box">
+        <button id="btnSaveMasked" type="button">Maskeyi Kaydet (PNG)</button>
+        <button id="btnSaveStyled" type="button" class="primary">Çıktıyı Kaydet (PNG)</button>
+        <button id="btnBatchExport" type="button" class="secondary">Kuyruğu Toplu Kaydet</button>
+      </div>
+      <p id="logBox" class="log">Hazır.</p>
+    </aside>
+  </main>
+
+  <script type="module" src="./app.js"></script>
+</body>
+</html>
