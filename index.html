@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sahne Stüdyo v2 — Maske, Çizim & Vektör Aracı</title>
+  <title>Sahne Stüdyo v3 — AI Maske, Çizim & Vektör Aracı</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="dot"></span>
-      <span>Sahne Stüdyo <small>v2.0</small></span>
+      <span>Sahne Stüdyo <small>v3.0 AI</small></span>
     </div>
     <div class="folder-actions">
       <button id="btnPickSource" type="button">Kaynak Klasör (downloaded)</button>
@@ -54,43 +54,68 @@
             <select id="toolMode">
               <option value="brush">Fırça Ekle (B)</option>
               <option value="erase">Silgi Çıkar (E)</option>
-              <option value="lassoAdd">Kement Ekle (L)</option>
-              <option value="lassoSub">Kement Sil (K)</option>
+              <option value="wand">Sihirli Değnek Sil (W)</option>
+              <option value="polyAdd">Çokgen Kement Ekle (P)</option>
+              <option value="polySub">Çokgen Kement Sil (O)</option>
+              <option value="lassoAdd">Serbest Kement Ekle (L)</option>
+              <option value="lassoSub">Serbest Kement Sil (K)</option>
+              <option value="rectAdd">Kutu Seçim Ekle (R)</option>
+              <option value="rectSub">Kutu Seçim Sil (T)</option>
               <option value="pan">Kaydır (Space)</option>
             </select>
           </label>
+
           <label>Boyut <span id="valBrush">32</span>
             <input id="brushSize" type="range" min="3" max="160" value="32" />
           </label>
-          <label>Kenar Yumuşat <span id="valFeather">0</span>
+
+          <label title="Sihirli Değnek renk yakınlığı (Shift+Tık: Ekle)">Tolerans <span id="valWandTol">32</span>
+            <input id="wandTolerance" type="range" min="1" max="120" value="32" />
+          </label>
+
+          <label class="check-row" title="Sihirli değnek sadece tıklanan yere temas eden pikselleri seçsin">
+            <input id="wandContiguous" type="checkbox" checked />
+            <span>Bitişik</span>
+          </label>
+
+          <label>Yumuşat <span id="valFeather">0</span>
             <input id="maskFeather" type="range" min="0" max="12" value="0" />
           </label>
         </div>
 
         <div class="tool-group actions">
-          <button id="btnUndoMask" type="button" class="secondary" title="Ctrl+Z">Geri Al</button>
-          <button id="btnRedoMask" type="button" class="secondary" title="Ctrl+Y">İleri Al</button>
-          <button id="btnFillMask" type="button" class="secondary">Tümünü Seç</button>
-          <button id="btnInvertMask" type="button" class="secondary">Ters Çevir</button>
+          <button id="btnAiSegment" type="button" class="ai-btn" title="API gerektirmeden tarayıcı içi AI ile ön planı seçer">AI Otomatik Seç</button>
+          <button id="btnUndoMask" type="button" class="secondary" title="Ctrl+Z">Geri</button>
+          <button id="btnRedoMask" type="button" class="secondary" title="Ctrl+Y">İleri</button>
+          <button id="btnFillMask" type="button" class="secondary">Tümü</button>
+          <button id="btnInvertMask" type="button" class="secondary">Ters</button>
+          <button id="btnFillHoles" type="button" class="secondary" title="Maskenin ortasında kalan ufak delikleri kapatır">Delik Kapat</button>
           <button id="btnCleanNoise" type="button" class="secondary" title="Kopuk ufak noktaları siler">Gürültü Sil</button>
+          <label title="Daralt / Genişlet adımı (1-5 px)">Adım <span id="valMorphPx">2px</span>
+            <input id="morphRadius" type="range" min="1" max="5" value="2" class="mini-range" />
+          </label>
+          <button id="btnShrinkMask" type="button" class="secondary" title="İçeri daralt (,)">Daralt</button>
+          <button id="btnExpandMask" type="button" class="secondary" title="Dışarı genişlet (.)">Genişlet</button>
           <button id="btnClearMask" type="button" class="danger">Temizle</button>
         </div>
 
         <div class="tool-group">
+          <label class="check-row" title="Maskelenen alanı kırmızı örtüyle göster (M)">
+            <input id="chkMaskOverlay" type="checkbox" />
+            <span>Maske Örtüsü (M)</span>
+          </label>
           <label>Hayalet BG <span id="valGhost">18%</span>
-            <input id="ghostOpacity" type="range" min="0" max="75" value="18" />
+            <input id="ghostOpacity" type="range" min="0" max="75" value="18" class="mini-range" />
           </label>
-          <label>Önce / Sonra <span id="valSplit">100%</span>
-            <input id="splitRange" type="range" min="0" max="100" value="100" />
+          <label>Önce/Sonra <span id="valSplit">100%</span>
+            <input id="splitRange" type="range" min="0" max="100" value="100" class="mini-range" />
           </label>
-          <label>Yakınlaştır
-            <div class="zoom-row">
-              <button id="btnZoomOut" type="button" class="secondary">-</button>
-              <span id="zoomText">100%</span>
-              <button id="btnZoomIn" type="button" class="secondary">+</button>
-              <button id="btnZoomFit" type="button" class="secondary">Sığdır</button>
-            </div>
-          </label>
+          <div class="zoom-row">
+            <button id="btnZoomOut" type="button" class="secondary">-</button>
+            <span id="zoomText">100%</span>
+            <button id="btnZoomIn" type="button" class="secondary">+</button>
+            <button id="btnZoomFit" type="button" class="secondary">Sığdır</button>
+          </div>
         </div>
       </div>
 
@@ -99,13 +124,14 @@
       </div>
 
       <footer class="shortcut-bar">
-        <span><b>B</b> Fırça</span>
-        <span><b>E</b> Silgi</span>
-        <span><b>L / K</b> Kement Ekle/Sil</span>
-        <span><b>[ / ]</b> Fırça Boyutu</span>
-        <span><b>Ctrl+Z / Y</b> Geri/İleri</span>
-        <span><b>Space + Sürükle</b> Kaydır</span>
-        <span><b>Enter</b> Kaydet &amp; Sonraki</span>
+        <span><b>B/E</b> Fırça/Silgi (Shift: Düz Çizgi)</span>
+        <span><b>W</b> Sihirli Değnek</span>
+        <span><b>P/O</b> Çokgen Kement (Çift Tık: Bitir)</span>
+        <span><b>L/K</b> Serbest Kement</span>
+        <span><b>R/T</b> Kutu</span>
+        <span><b>, / .</b> Daralt/Genişlet</span>
+        <span><b>M</b> Kırmızı Maske</span>
+        <span><b>Tekerlek</b> Zoom</span>
       </footer>
     </section>
 
@@ -119,6 +145,7 @@
             <option value="">-- Özel Ayar --</option>
             <option value="cinema_sketch">Sinema — Karakalem</option>
             <option value="okey_comic">Okey Masası — Comic</option>
+            <option value="vintage_hatch">Gravür / Çapraz Tarama</option>
             <option value="clean_cut">Sadece Dekupe (Şeffaf)</option>
             <option value="flat_vector">Düz Vektör / Poster</option>
           </select>
@@ -130,6 +157,8 @@
         <select id="styleMode">
           <option value="clean">Temiz Maske (Şeffaf PNG)</option>
           <option value="sketch">Karakalem / Sketch</option>
+          <option value="crosshatch">Çapraz Tarama (Crosshatch)</option>
+          <option value="halftone">Noktalama (Halftone / Stipple)</option>
           <option value="comic">Comic / Mürekkep + Renk</option>
           <option value="poster">Posterize / Vektörel Düz</option>
           <option value="mono_ink">Siyah-Beyaz Mürekkep</option>
@@ -175,7 +204,7 @@
         <button id="btnBatchExport" type="button" class="secondary">Tüm Kuyruğu Toplu Kaydet</button>
       </div>
 
-      <p id="logBox" class="log">Hazır. Görsel ekleyin veya klasör seçin.</p>
+      <p id="logBox" class="log">Hazır. Görsel ekleyin veya AI Otomatik Seç'i deneyin.</p>
     </aside>
   </main>
 
