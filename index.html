@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sahne Stüdyo v3 — AI Maske, Çizim & Vektör Aracı</title>
+  <title>Sahne Stüdyo v3.2 — AI Maske, Kırpma & Çizim Aracı</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="dot"></span>
-      <span>Sahne Stüdyo <small>v3.0 AI</small></span>
+      <span>Sahne Stüdyo <small>v3.2 AI + Crop</small></span>
     </div>
     <div class="folder-actions">
       <button id="btnPickSource" type="button">Kaynak Klasör (downloaded)</button>
@@ -39,6 +39,12 @@
         <button id="btnFetchUrls" type="button" class="full">URL'leri Kuyruğa Çek</button>
       </div>
 
+      <div class="row">
+        <button id="btnBatchAi" type="button" class="ai-btn full" title="Kuyruktaki bekleyen görsellerin AI ön-maskesini sırayla hazırlar (Shift+Tık: Tümünü baştan işle)">
+          Toplu AI Maskele (Kuyruk)
+        </button>
+      </div>
+
       <div class="queue-header">
         <span id="queueCount">0 görsel</span>
         <button id="btnClearQueue" type="button" class="text-btn">Listeyi Boşalt</button>
@@ -55,6 +61,7 @@
               <option value="brush">Fırça Ekle (B)</option>
               <option value="erase">Silgi Çıkar (E)</option>
               <option value="wand">Sihirli Değnek Sil (W)</option>
+              <option value="crop">Kırp / Kadrajla (C)</option>
               <option value="polyAdd">Çokgen Kement Ekle (P)</option>
               <option value="polySub">Çokgen Kement Sil (O)</option>
               <option value="lassoAdd">Serbest Kement Ekle (L)</option>
@@ -84,7 +91,7 @@
         </div>
 
         <div class="tool-group actions">
-          <button id="btnAiSegment" type="button" class="ai-btn" title="API gerektirmeden tarayıcı içi AI ile ön planı seçer">AI Otomatik Seç</button>
+          <button id="btnAiSegment" type="button" class="ai-btn" title="Tarayıcı içi AI ile ön planı seçer">AI Otomatik Seç</button>
           <button id="btnUndoMask" type="button" class="secondary" title="Ctrl+Z">Geri</button>
           <button id="btnRedoMask" type="button" class="secondary" title="Ctrl+Y">İleri</button>
           <button id="btnFillMask" type="button" class="secondary">Tümü</button>
@@ -119,18 +126,37 @@
         </div>
       </div>
 
+      <!-- KIRPMA / KADRAJ ÇUBUĞU (Kırpma aracına geçince veya her zaman hızlı erişim için) -->
+      <div id="cropBar" class="crop-bar">
+        <span class="crop-title">Kadraj &amp; Kırpma (C):</span>
+        <select id="cropRatio">
+          <option value="free">Serbest Oran</option>
+          <option value="1:1">1:1 (Kare)</option>
+          <option value="16:9">16:9 (Geniş Ekran)</option>
+          <option value="9:16">9:16 (Dikey / Reels)</option>
+          <option value="4:3">4:3 (Klasik)</option>
+          <option value="3:4">3:4 (Dikey Klasik)</option>
+          <option value="4:5">4:5 (Sosyal Medya)</option>
+        </select>
+        <button id="btnStartCrop" type="button" class="secondary">Kadraj Kutusu Aç</button>
+        <button id="btnApplyCrop" type="button" class="primary" disabled>Kırpmayı Uygula</button>
+        <button id="btnCancelCrop" type="button" class="secondary" disabled>Kutuyu Kapat</button>
+        <button id="btnResetOriginal" type="button" class="secondary" disabled title="Kırpılmış görseli ilk yüklenen boyuta döndürür">Orijinale Dön</button>
+        <span id="cropInfo" class="crop-info"></span>
+      </div>
+
       <div id="canvasViewport" class="canvas-box">
         <canvas id="mainCanvas"></canvas>
       </div>
 
       <footer class="shortcut-bar">
-        <span><b>B/E</b> Fırça/Silgi (Shift: Düz Çizgi)</span>
+        <span><b>B/E</b> Fırça/Silgi (Shift: Düz)</span>
         <span><b>W</b> Sihirli Değnek</span>
-        <span><b>P/O</b> Çokgen Kement (Çift Tık: Bitir)</span>
+        <span><b>C</b> Kırp / Kadrajla</span>
+        <span><b>P/O</b> Çokgen Kement</span>
         <span><b>L/K</b> Serbest Kement</span>
-        <span><b>R/T</b> Kutu</span>
         <span><b>, / .</b> Daralt/Genişlet</span>
-        <span><b>M</b> Kırmızı Maske</span>
+        <span><b>Space+Sürükle</b> Sahneyi Kaydır</span>
         <span><b>Tekerlek</b> Zoom</span>
       </footer>
     </section>
@@ -204,7 +230,7 @@
         <button id="btnBatchExport" type="button" class="secondary">Tüm Kuyruğu Toplu Kaydet</button>
       </div>
 
-      <p id="logBox" class="log">Hazır. Görsel ekleyin veya AI Otomatik Seç'i deneyin.</p>
+      <p id="logBox" class="log">Hazır. Görsel ekleyin, kadrajlayın veya AI Otomatik Seç'i deneyin.</p>
     </aside>
   </main>
 
