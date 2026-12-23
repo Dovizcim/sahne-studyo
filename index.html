@@ -3,73 +3,179 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sahne Stüdyo — Maske & Çizim Aracı</title>
+  <title>Sahne Stüdyo v2 — Maske, Çizim & Vektör Aracı</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
-    <div class="brand">Sahne Stüdyo</div>
+    <div class="brand">
+      <span class="dot"></span>
+      <span>Sahne Stüdyo <small>v2.0</small></span>
+    </div>
     <div class="folder-actions">
       <button id="btnPickSource" type="button">Kaynak Klasör (downloaded)</button>
       <button id="btnPickOutput" type="button">Çıktı Klasörü (outputs)</button>
       <button id="btnRegrant" type="button" class="secondary">İzinleri Yenile</button>
-      <span id="statusText" class="status">Klasör seçilmedi</span>
+      <span id="statusText" class="status">Klasör seçilmedi (Tarayıcı indirmesi aktif)</span>
     </div>
   </header>
 
   <main class="layout">
+    <!-- SOL PANEL: KUYRUK VE GİRDİ -->
     <aside class="panel left">
-      <h2>Kuyruk</h2>
-      <div class="row">
+      <h2>1. Görsel Kuyruğu</h2>
+
+      <div id="dropZone" class="drop-zone">
+        Dosyaları buraya sürükle veya <b>Ctrl+V</b> ile yapıştır
         <input id="fileInput" type="file" accept="image/*" multiple />
       </div>
+
       <div class="row">
-        <textarea id="urlInput" rows="3" placeholder="Toplu resim URL (satır satır)"></textarea>
-        <button id="btnFetchUrls" type="button">URL Çek</button>
+        <button id="btnScanSource" type="button" class="secondary full">Kaynak Klasörü Tara</button>
       </div>
-      <div class="row">
-        <button id="btnScanSource" type="button" class="secondary">Klasörü Tara</button>
-        <span class="hint">Panodan yapıştır: Ctrl+V</span>
+
+      <div class="url-box">
+        <textarea id="urlInput" rows="3" placeholder="Toplu görsel URL (satır satır)"></textarea>
+        <button id="btnFetchUrls" type="button" class="full">URL'leri Kuyruğa Çek</button>
+      </div>
+
+      <div class="queue-header">
+        <span id="queueCount">0 görsel</span>
+        <button id="btnClearQueue" type="button" class="text-btn">Listeyi Boşalt</button>
       </div>
       <ul id="queueList" class="queue"></ul>
     </aside>
 
+    <!-- ORTA ALAN: ÇALIŞMA SAHNESİ -->
     <section class="stage-wrap">
       <div class="stage-toolbar">
-        <label>Mod:
-          <select id="toolMode">
-            <option value="brush">Maske Ekle (B)</option>
-            <option value="erase">Maske Sil (E)</option>
-            <option value="pan">Kaydır (Space)</option>
-          </select>
-        </label>
-        <label>Fırça: <input id="brushSize" type="range" min="4" max="120" value="32" /></label>
-        <label>Hayalet BG: <input id="ghostOpacity" type="range" min="0" max="60" value="18" /></label>
-        <label>Önce/Sonra: <input id="splitRange" type="range" min="0" max="100" value="100" /></label>
+        <div class="tool-group">
+          <label>Araç
+            <select id="toolMode">
+              <option value="brush">Fırça Ekle (B)</option>
+              <option value="erase">Silgi Çıkar (E)</option>
+              <option value="lassoAdd">Kement Ekle (L)</option>
+              <option value="lassoSub">Kement Sil (K)</option>
+              <option value="pan">Kaydır (Space)</option>
+            </select>
+          </label>
+          <label>Boyut <span id="valBrush">32</span>
+            <input id="brushSize" type="range" min="3" max="160" value="32" />
+          </label>
+          <label>Kenar Yumuşat <span id="valFeather">0</span>
+            <input id="maskFeather" type="range" min="0" max="12" value="0" />
+          </label>
+        </div>
+
+        <div class="tool-group actions">
+          <button id="btnUndoMask" type="button" class="secondary" title="Ctrl+Z">Geri Al</button>
+          <button id="btnRedoMask" type="button" class="secondary" title="Ctrl+Y">İleri Al</button>
+          <button id="btnFillMask" type="button" class="secondary">Tümünü Seç</button>
+          <button id="btnInvertMask" type="button" class="secondary">Ters Çevir</button>
+          <button id="btnCleanNoise" type="button" class="secondary" title="Kopuk ufak noktaları siler">Gürültü Sil</button>
+          <button id="btnClearMask" type="button" class="danger">Temizle</button>
+        </div>
+
+        <div class="tool-group">
+          <label>Hayalet BG <span id="valGhost">18%</span>
+            <input id="ghostOpacity" type="range" min="0" max="75" value="18" />
+          </label>
+          <label>Önce / Sonra <span id="valSplit">100%</span>
+            <input id="splitRange" type="range" min="0" max="100" value="100" />
+          </label>
+          <label>Yakınlaştır
+            <div class="zoom-row">
+              <button id="btnZoomOut" type="button" class="secondary">-</button>
+              <span id="zoomText">100%</span>
+              <button id="btnZoomIn" type="button" class="secondary">+</button>
+              <button id="btnZoomFit" type="button" class="secondary">Sığdır</button>
+            </div>
+          </label>
+        </div>
       </div>
-      <div class="canvas-box">
+
+      <div id="canvasViewport" class="canvas-box">
         <canvas id="mainCanvas"></canvas>
       </div>
+
+      <footer class="shortcut-bar">
+        <span><b>B</b> Fırça</span>
+        <span><b>E</b> Silgi</span>
+        <span><b>L / K</b> Kement Ekle/Sil</span>
+        <span><b>[ / ]</b> Fırça Boyutu</span>
+        <span><b>Ctrl+Z / Y</b> Geri/İleri</span>
+        <span><b>Space + Sürükle</b> Kaydır</span>
+        <span><b>Enter</b> Kaydet &amp; Sonraki</span>
+      </footer>
     </section>
 
+    <!-- SAĞ PANEL: FİLTRE, PRESET VE ÇIKTI -->
     <aside class="panel right">
-      <h2>Filtre & Çıktı</h2>
-      <label>Stil:
+      <h2>2. Sahne Stili &amp; İnce Ayar</h2>
+
+      <label>Hazır Reçete (Preset)
+        <div class="row">
+          <select id="presetSelect" class="grow">
+            <option value="">-- Özel Ayar --</option>
+            <option value="cinema_sketch">Sinema — Karakalem</option>
+            <option value="okey_comic">Okey Masası — Comic</option>
+            <option value="clean_cut">Sadece Dekupe (Şeffaf)</option>
+            <option value="flat_vector">Düz Vektör / Poster</option>
+          </select>
+          <button id="btnSavePreset" type="button" class="secondary" title="Mevcut ayarı kaydet">+</button>
+        </div>
+      </label>
+
+      <label>Çizim Modu
         <select id="styleMode">
-          <option value="clean">Temiz Maske (Şeffaf)</option>
-          <option value="sketch">Sketch / Karakalem</option>
-          <option value="poster">Posterize / Cel</option>
+          <option value="clean">Temiz Maske (Şeffaf PNG)</option>
+          <option value="sketch">Karakalem / Sketch</option>
+          <option value="comic">Comic / Mürekkep + Renk</option>
+          <option value="poster">Posterize / Vektörel Düz</option>
+          <option value="mono_ink">Siyah-Beyaz Mürekkep</option>
         </select>
       </label>
-      <label>Kontrast / Eşik: <input id="styleParam" type="range" min="10" max="240" value="120" /></label>
-      <label>Çizgi Kalınlığı: <input id="edgeWidth" type="range" min="1" max="6" value="2" /></label>
+
+      <label>Çizgi / Kenar Hassasiyeti: <b id="valEdge">55</b>
+        <input id="edgeThreshold" type="range" min="10" max="180" value="55" />
+      </label>
+
+      <label>Çizgi Kalınlığı: <b id="valThick">1</b>
+        <input id="edgeThickness" type="range" min="1" max="4" value="1" />
+      </label>
+
+      <label>Renk Seviyesi (Posterize): <b id="valLevels">6</b>
+        <input id="colorLevels" type="range" min="2" max="16" value="6" />
+      </label>
+
+      <label>Kontrast / Ton Gücü: <b id="valContrast">110%</b>
+        <input id="contrastVal" type="range" min="60" max="180" value="110" />
+      </label>
+
+      <label>Arka Plan Çıktısı
+        <select id="bgMode">
+          <option value="transparent">Şeffaf (PNG / SVG)</option>
+          <option value="paper">Krem Kağıt Dokusu</option>
+          <option value="white">Saf Beyaz</option>
+        </select>
+      </label>
+
+      <hr class="sep" />
+      <h2>3. Dışa Aktar</h2>
+
+      <label class="check-row">
+        <input id="chkFullRes" type="checkbox" checked />
+        <span>Kaydederken orijinal çözünürlüğü koru</span>
+      </label>
 
       <div class="export-box">
-        <button id="btnSaveMasked" type="button">Maskeyi Kaydet (PNG)</button>
-        <button id="btnSaveStyled" type="button" class="primary">Çıktıyı Kaydet (PNG)</button>
-        <button id="btnBatchExport" type="button" class="secondary">Kuyruğu Toplu Kaydet</button>
+        <button id="btnSaveMasked" type="button" class="secondary">Sadece Maskeli PNG Kaydet</button>
+        <button id="btnSaveStyled" type="button" class="primary">Stilli PNG Kaydet (Enter)</button>
+        <button id="btnSaveSvg" type="button" class="accent-outline">Vektörel SVG Olarak Kaydet</button>
+        <button id="btnBatchExport" type="button" class="secondary">Tüm Kuyruğu Toplu Kaydet</button>
       </div>
-      <p id="logBox" class="log">Hazır.</p>
+
+      <p id="logBox" class="log">Hazır. Görsel ekleyin veya klasör seçin.</p>
     </aside>
   </main>
 
