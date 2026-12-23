@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Sahne Stüdyo v3.2 — AI Maske, Kırpma & Çizim Aracı</title>
+  <title>Sahne Stüdyo v4.0 — AI Maske, Kadraj, Dönüşüm & Çizim Stüdyosu</title>
   <link rel="stylesheet" href="./styles.css" />
 </head>
 <body>
   <header class="topbar">
     <div class="brand">
       <span class="dot"></span>
-      <span>Sahne Stüdyo <small>v3.2 AI + Crop</small></span>
+      <span>Sahne Stüdyo <small>v4.0 Pro</small></span>
     </div>
     <div class="folder-actions">
       <button id="btnPickSource" type="button">Kaynak Klasör (downloaded)</button>
@@ -35,13 +35,19 @@
       </div>
 
       <div class="url-box">
-        <textarea id="urlInput" rows="3" placeholder="Toplu görsel URL (satır satır)"></textarea>
+        <textarea id="urlInput" rows="2" placeholder="Toplu görsel URL (satır satır)"></textarea>
         <button id="btnFetchUrls" type="button" class="full">URL'leri Kuyruğa Çek</button>
       </div>
 
       <div class="row">
         <button id="btnBatchAi" type="button" class="ai-btn full" title="Kuyruktaki bekleyen görsellerin AI ön-maskesini sırayla hazırlar (Shift+Tık: Tümünü baştan işle)">
           Toplu AI Maskele (Kuyruk)
+        </button>
+      </div>
+
+      <div class="row">
+        <button id="btnAutoPipeline" type="button" class="accent-outline full" title="Kuyruktaki tüm görselleri sırayla AI maskeler, seçili stili uygular ve çıktı klasörüne kaydeder">
+          Tam Otomatik: AI + Stil Kaydet
         </button>
       </div>
 
@@ -54,6 +60,7 @@
 
     <!-- ORTA ALAN: ÇALIŞMA SAHNESİ -->
     <section class="stage-wrap">
+      <!-- ÜST MASKE ARAÇ ÇUBUĞU -->
       <div class="stage-toolbar">
         <div class="tool-group">
           <label>Araç
@@ -73,11 +80,11 @@
           </label>
 
           <label>Boyut <span id="valBrush">32</span>
-            <input id="brushSize" type="range" min="3" max="160" value="32" />
+            <input id="brushSize" type="range" min="3" max="160" value="32" class="mini-range" />
           </label>
 
-          <label title="Sihirli Değnek renk yakınlığı (Shift+Tık: Ekle)">Tolerans <span id="valWandTol">32</span>
-            <input id="wandTolerance" type="range" min="1" max="120" value="32" />
+          <label title="Sihirli Değnek renk yakınlığı (Shift+Tık: Maskeye ekler)">Tolerans <span id="valWandTol">32</span>
+            <input id="wandTolerance" type="range" min="1" max="120" value="32" class="mini-range" />
           </label>
 
           <label class="check-row" title="Sihirli değnek sadece tıklanan yere temas eden pikselleri seçsin">
@@ -86,12 +93,12 @@
           </label>
 
           <label>Yumuşat <span id="valFeather">0</span>
-            <input id="maskFeather" type="range" min="0" max="12" value="0" />
+            <input id="maskFeather" type="range" min="0" max="12" value="0" class="mini-range" />
           </label>
         </div>
 
         <div class="tool-group actions">
-          <button id="btnAiSegment" type="button" class="ai-btn" title="Tarayıcı içi AI ile ön planı seçer">AI Otomatik Seç</button>
+          <button id="btnAiSegment" type="button" class="ai-btn" title="Tarayıcı içi AI ile ön planı seçer">AI Seç</button>
           <button id="btnUndoMask" type="button" class="secondary" title="Ctrl+Z">Geri</button>
           <button id="btnRedoMask" type="button" class="secondary" title="Ctrl+Y">İleri</button>
           <button id="btnFillMask" type="button" class="secondary">Tümü</button>
@@ -99,7 +106,7 @@
           <button id="btnFillHoles" type="button" class="secondary" title="Maskenin ortasında kalan ufak delikleri kapatır">Delik Kapat</button>
           <button id="btnCleanNoise" type="button" class="secondary" title="Kopuk ufak noktaları siler">Gürültü Sil</button>
           <label title="Daralt / Genişlet adımı (1-5 px)">Adım <span id="valMorphPx">2px</span>
-            <input id="morphRadius" type="range" min="1" max="5" value="2" class="mini-range" />
+            <input id="morphRadius" type="range" min="1" max="5" value="2" class="tiny-range" />
           </label>
           <button id="btnShrinkMask" type="button" class="secondary" title="İçeri daralt (,)">Daralt</button>
           <button id="btnExpandMask" type="button" class="secondary" title="Dışarı genişlet (.)">Genişlet</button>
@@ -109,13 +116,13 @@
         <div class="tool-group">
           <label class="check-row" title="Maskelenen alanı kırmızı örtüyle göster (M)">
             <input id="chkMaskOverlay" type="checkbox" />
-            <span>Maske Örtüsü (M)</span>
+            <span>Örtü (M)</span>
           </label>
-          <label>Hayalet BG <span id="valGhost">18%</span>
-            <input id="ghostOpacity" type="range" min="0" max="75" value="18" class="mini-range" />
+          <label>Hayalet <span id="valGhost">18%</span>
+            <input id="ghostOpacity" type="range" min="0" max="75" value="18" class="tiny-range" />
           </label>
-          <label>Önce/Sonra <span id="valSplit">100%</span>
-            <input id="splitRange" type="range" min="0" max="100" value="100" class="mini-range" />
+          <label>Böl <span id="valSplit">100%</span>
+            <input id="splitRange" type="range" min="0" max="100" value="100" class="tiny-range" />
           </label>
           <div class="zoom-row">
             <button id="btnZoomOut" type="button" class="secondary">-</button>
@@ -126,22 +133,40 @@
         </div>
       </div>
 
-      <!-- KIRPMA / KADRAJ ÇUBUĞU (Kırpma aracına geçince veya her zaman hızlı erişim için) -->
+      <!-- İKİNCİ ÇUBUK: KIRPMA, TOPLU ORAN, AUTO-TRIM VE DÖNDÜRME / AYNA -->
       <div id="cropBar" class="crop-bar">
-        <span class="crop-title">Kadraj &amp; Kırpma (C):</span>
-        <select id="cropRatio">
-          <option value="free">Serbest Oran</option>
-          <option value="1:1">1:1 (Kare)</option>
-          <option value="16:9">16:9 (Geniş Ekran)</option>
-          <option value="9:16">9:16 (Dikey / Reels)</option>
-          <option value="4:3">4:3 (Klasik)</option>
-          <option value="3:4">3:4 (Dikey Klasik)</option>
-          <option value="4:5">4:5 (Sosyal Medya)</option>
-        </select>
-        <button id="btnStartCrop" type="button" class="secondary">Kadraj Kutusu Aç</button>
-        <button id="btnApplyCrop" type="button" class="primary" disabled>Kırpmayı Uygula</button>
-        <button id="btnCancelCrop" type="button" class="secondary" disabled>Kutuyu Kapat</button>
-        <button id="btnResetOriginal" type="button" class="secondary" disabled title="Kırpılmış görseli ilk yüklenen boyuta döndürür">Orijinale Dön</button>
+        <div class="crop-section">
+          <span class="crop-title">Kadraj (C):</span>
+          <select id="cropRatio">
+            <option value="free">Serbest Oran</option>
+            <option value="1:1">1:1 (Kare)</option>
+            <option value="16:9">16:9 (Geniş)</option>
+            <option value="9:16">9:16 (Reels/Shorts)</option>
+            <option value="4:3">4:3 (Klasik)</option>
+            <option value="3:4">3:4 (Dikey)</option>
+            <option value="4:5">4:5 (Sosyal)</option>
+          </select>
+          <button id="btnStartCrop" type="button" class="secondary">Kutu Aç</button>
+          <button id="btnApplyCrop" type="button" class="primary" disabled>Kırp</button>
+          <button id="btnCancelCrop" type="button" class="secondary" disabled>İptal</button>
+          <button id="btnBatchRatioCrop" type="button" class="secondary" title="Seçili en-boy oranını (ör. 1:1 veya 16:9) kuyruktaki tüm görsellere merkezden topluca uygular">Oranı Kuyruğa Uygula</button>
+          <button id="btnAutoTrimNow" type="button" class="accent-outline" title="Maskelenmiş nesnenin etrafındaki tüm şeffaf boşluğu tek tıkla sınıra sıfırlar">Boşluğu Sıfırla (Trim)</button>
+        </div>
+
+        <div class="crop-section">
+          <span class="crop-title">Dönüştür:</span>
+          <button id="btnRotLeft" type="button" class="secondary" title="90 derece sola döndür">↺ 90°</button>
+          <button id="btnRotRight" type="button" class="secondary" title="90 derece sağa döndür">↻ 90°</button>
+          <button id="btnFlipH" type="button" class="secondary" title="Yatay ayna çevir">⇄ Yatay</button>
+          <button id="btnFlipV" type="button" class="secondary" title="Dikey çevir">⇅ Dikey</button>
+          <label class="inline-angle" title="İnce ufuk/masa açısı düzeltme (-15° ile +15°)">
+            Açı <b id="valFineAngle">0°</b>
+            <input id="fineAngle" type="range" min="-15" max="15" step="0.5" value="0" class="tiny-range" />
+          </label>
+          <button id="btnApplyFineAngle" type="button" class="secondary" disabled>Açıyı Bas</button>
+          <button id="btnResetOriginal" type="button" class="secondary" disabled title="Tüm kırpma ve döndürmeleri geri alıp ilk yüklenen görsele döner">Orijinale Dön</button>
+        </div>
+
         <span id="cropInfo" class="crop-info"></span>
       </div>
 
@@ -152,16 +177,16 @@
       <footer class="shortcut-bar">
         <span><b>B/E</b> Fırça/Silgi (Shift: Düz)</span>
         <span><b>W</b> Sihirli Değnek</span>
-        <span><b>C</b> Kırp / Kadrajla</span>
+        <span><b>C</b> Kadraj</span>
+        <span><b>X</b> Boşluğu Sıfırla (Trim)</span>
         <span><b>P/O</b> Çokgen Kement</span>
         <span><b>L/K</b> Serbest Kement</span>
         <span><b>, / .</b> Daralt/Genişlet</span>
-        <span><b>Space+Sürükle</b> Sahneyi Kaydır</span>
-        <span><b>Tekerlek</b> Zoom</span>
+        <span><b>Space+Sürükle</b> Kaydır</span>
       </footer>
     </section>
 
-    <!-- SAĞ PANEL: FİLTRE, PRESET VE ÇIKTI -->
+    <!-- SAĞ PANEL: FİLTRE, STICKER KONTUR, PRESET VE ÇIKTI -->
     <aside class="panel right">
       <h2>2. Sahne Stili &amp; İnce Ayar</h2>
 
@@ -171,6 +196,7 @@
             <option value="">-- Özel Ayar --</option>
             <option value="cinema_sketch">Sinema — Karakalem</option>
             <option value="okey_comic">Okey Masası — Comic</option>
+            <option value="sticker_cut">Sticker — Beyaz Konturlu</option>
             <option value="vintage_hatch">Gravür / Çapraz Tarama</option>
             <option value="clean_cut">Sadece Dekupe (Şeffaf)</option>
             <option value="flat_vector">Düz Vektör / Poster</option>
@@ -181,7 +207,7 @@
 
       <label>Çizim Modu
         <select id="styleMode">
-          <option value="clean">Temiz Maske (Şeffaf PNG)</option>
+          <option value="clean">Temiz Maske (Doğal Renk)</option>
           <option value="sketch">Karakalem / Sketch</option>
           <option value="crosshatch">Çapraz Tarama (Crosshatch)</option>
           <option value="halftone">Noktalama (Halftone / Stipple)</option>
@@ -191,46 +217,83 @@
         </select>
       </label>
 
-      <label>Çizgi / Kenar Hassasiyeti: <b id="valEdge">55</b>
-        <input id="edgeThreshold" type="range" min="10" max="180" value="55" />
-      </label>
+      <div class="two-col">
+        <label>Kenar Detayı: <b id="valEdge">55</b>
+          <input id="edgeThreshold" type="range" min="10" max="180" value="55" />
+        </label>
+        <label>İç Çizgi Kalınlığı: <b id="valThick">1</b>
+          <input id="edgeThickness" type="range" min="1" max="4" value="1" />
+        </label>
+      </div>
 
-      <label>Çizgi Kalınlığı: <b id="valThick">1</b>
-        <input id="edgeThickness" type="range" min="1" max="4" value="1" />
-      </label>
+      <div class="two-col">
+        <label>Renk Seviyesi: <b id="valLevels">6</b>
+          <input id="colorLevels" type="range" min="2" max="16" value="6" />
+        </label>
+        <label>Kontrast: <b id="valContrast">110%</b>
+          <input id="contrastVal" type="range" min="60" max="180" value="110" />
+        </label>
+      </div>
 
-      <label>Renk Seviyesi (Posterize): <b id="valLevels">6</b>
-        <input id="colorLevels" type="range" min="2" max="16" value="6" />
-      </label>
-
-      <label>Kontrast / Ton Gücü: <b id="valContrast">110%</b>
-        <input id="contrastVal" type="range" min="60" max="180" value="110" />
+      <label>Dış Kontur / Sticker Çizgisi: <b id="valOutline">0px</b>
+        <div class="row">
+          <input id="outlineWidth" type="range" min="0" max="14" value="0" class="grow" />
+          <input id="outlineColor" type="color" value="#ffffff" title="Dış kontur rengi" />
+        </div>
       </label>
 
       <label>Arka Plan Çıktısı
-        <select id="bgMode">
-          <option value="transparent">Şeffaf (PNG / SVG)</option>
-          <option value="paper">Krem Kağıt Dokusu</option>
-          <option value="white">Saf Beyaz</option>
-        </select>
+        <div class="row">
+          <select id="bgMode" class="grow">
+            <option value="transparent">Şeffaf (PNG / WebP / SVG)</option>
+            <option value="paper">Krem Kağıt Dokusu</option>
+            <option value="white">Saf Beyaz</option>
+            <option value="custom">Özel Renk Seç</option>
+          </select>
+          <input id="bgCustomColor" type="color" value="#1e293b" title="Özel arka plan rengi" />
+        </div>
       </label>
 
       <hr class="sep" />
-      <h2>3. Dışa Aktar</h2>
+      <h2>3. Dışa Aktar &amp; Otomatik Trim</h2>
 
       <label class="check-row">
         <input id="chkFullRes" type="checkbox" checked />
-        <span>Kaydederken orijinal çözünürlüğü koru</span>
+        <span>Orijinal çözünürlüğü koru</span>
+      </label>
+
+      <div class="row">
+        <label class="check-row grow" title="Kaydederken karakterlerin etrafındaki boş şeffaf kenarları otomatik keser">
+          <input id="chkAutoTrimExport" type="checkbox" />
+          <span>Kaydederken boşluğu kırp</span>
+        </label>
+        <label class="pad-box" title="Auto-Trim kenar boşluk payı (px)">
+          Pay: <b id="valTrimPad">12px</b>
+          <input id="trimPadding" type="range" min="0" max="80" value="12" class="tiny-range" />
+        </label>
+      </div>
+
+      <label>Kayıt Formatı
+        <select id="exportFormat">
+          <option value="png">PNG (Kayıpsız / Şeffaf)</option>
+          <option value="webp">WebP (Hafif Boyut / Şeffaf)</option>
+          <option value="jpeg">JPG (Küçük Dosya / Beyaz BG)</option>
+        </select>
       </label>
 
       <div class="export-box">
-        <button id="btnSaveMasked" type="button" class="secondary">Sadece Maskeli PNG Kaydet</button>
-        <button id="btnSaveStyled" type="button" class="primary">Stilli PNG Kaydet (Enter)</button>
-        <button id="btnSaveSvg" type="button" class="accent-outline">Vektörel SVG Olarak Kaydet</button>
-        <button id="btnBatchExport" type="button" class="secondary">Tüm Kuyruğu Toplu Kaydet</button>
+        <div class="row">
+          <button id="btnSaveStyled" type="button" class="primary grow">Çıktıyı Kaydet (Enter)</button>
+          <button id="btnCopyClipboard" type="button" class="secondary" title="İşlenmiş görseli panoya kopyalar">Kopyala</button>
+        </div>
+        <div class="row">
+          <button id="btnSaveMasked" type="button" class="secondary grow">Ham Maskeli PNG</button>
+          <button id="btnSaveSvg" type="button" class="accent-outline grow">Vektörel SVG</button>
+        </div>
+        <button id="btnBatchExport" type="button" class="secondary">Mevcut Kuyruğu Toplu Kaydet</button>
       </div>
 
-      <p id="logBox" class="log">Hazır. Görsel ekleyin, kadrajlayın veya AI Otomatik Seç'i deneyin.</p>
+      <p id="logBox" class="log">Hazır. Görsel ekleyin, kadrajlayın veya AI Seç'i başlatın.</p>
     </aside>
   </main>
 
