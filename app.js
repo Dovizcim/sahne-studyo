@@ -1,4 +1,4 @@
-const DB_NAME = "sahne_studyo_v3_db";
+const DB_NAME = "sahne_studyo_v4_db";
 const STORE_HANDLES = "handles";
 const MAX_HISTORY = 30;
 const WORK_MAX_DIM = 1150;
@@ -18,7 +18,7 @@ let baseImg = null;
 let workW = 0;
 let workH = 0;
 
-// Ham piksel önbelleği (Magic Wand & AI için)
+// Magic Wand & AI hızlı okuma önbelleği
 const sourceSampleCanvas = document.createElement("canvas");
 const sourceSampleCtx = sourceSampleCanvas.getContext("2d", { willReadFrequently: true });
 let sourcePixels = null;
@@ -43,9 +43,10 @@ let panX = 0;
 let panY = 0;
 let panStart = null;
 
-// Kırpma / Kadrajlama (Crop) durumu
-let cropBox = null;      // { x, y, w, h } çalışma koordinatında
-let cropDrag = null;     // { type: 'move'|'nw'|'ne'|'sw'|'se'|'n'|'s'|'w'|'e'|'new', startPt, startBox }
+// Kadrajlama (Crop) ve İnce Açı durumu
+let cropBox = null;
+let cropDrag = null;
+let previewAngleDeg = 0;
 
 // Tarayıcı içi AI (Transformers.js) durumu
 let aiSegmenterPromise = null;
@@ -54,15 +55,25 @@ let isBatchAiRunning = false;
 let cancelBatchAi = false;
 
 const BUILTIN_PRESETS = {
-  cinema_sketch: { styleMode: "sketch", edgeThreshold: 48, edgeThickness: 1, colorLevels: 5, contrastVal: 120, bgMode: "paper" },
-  okey_comic: { styleMode: "comic", edgeThreshold: 52, edgeThickness: 2, colorLevels: 6, contrastVal: 115, bgMode: "transparent" },
-  vintage_hatch: { styleMode: "crosshatch", edgeThreshold: 56, edgeThickness: 1, colorLevels: 5, contrastVal: 125, bgMode: "paper" },
-  clean_cut: { styleMode: "clean", edgeThreshold: 55, edgeThickness: 1, colorLevels: 8, contrastVal: 100, bgMode: "transparent" },
-  flat_vector: { styleMode: "poster", edgeThreshold: 65, edgeThickness: 1, colorLevels: 5, contrastVal: 115, bgMode: "transparent" }
+  cinema_sketch: { styleMode: "sketch", edgeThreshold: 48, edgeThickness: 1, colorLevels: 5, contrastVal: 120, outlineWidth: 0, outlineColor: "#ffffff", bgMode: "paper" },
+  okey_comic: { styleMode: "comic", edgeThreshold: 52, edgeThickness: 2, colorLevels: 6, contrastVal: 115, outlineWidth: 0, outlineColor: "#ffffff", bgMode: "transparent" },
+  sticker_cut: { styleMode: "comic", edgeThreshold: 55, edgeThickness: 1, colorLevels: 7, contrastVal: 112, outlineWidth: 6, outlineColor: "#ffffff", bgMode: "transparent" },
+  vintage_hatch: { styleMode: "crosshatch", edgeThreshold: 56, edgeThickness: 1, colorLevels: 5, contrastVal: 125, outlineWidth: 0, outlineColor: "#ffffff", bgMode: "paper" },
+  clean_cut: { styleMode: "clean", edgeThreshold: 55, edgeThickness: 1, colorLevels: 8, contrastVal: 100, outlineWidth: 0, outlineColor: "#ffffff", bgMode: "transparent" },
+  flat_vector: { styleMode: "poster", edgeThreshold: 65, edgeThickness: 1, colorLevels: 5, contrastVal: 115, outlineWidth: 0, outlineColor: "#ffffff", bgMode: "transparent" }
 };
 
 function log(msg) {
   el("logBox").textContent = msg;
+}
+
+function loadImageElement(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error("Görsel okunamadı"));
+    img.src = src;
+  });
 }
 
 /* ---------------- IndexedDB Klasör İzni Hafızası ---------------- */
@@ -154,7 +165,161 @@ function redoMask() {
   log(`Maske ileri alındı (${historyIndex + 1}/${maskHistory.length})`);
 }
 
-/* ---------------- Kırpma & Kadraj (Sabit Oran / Serbest) ---------------- */
+/* ---------------- Döndürme (90° / İnce Açı) & Yatay/Dikey Ayna Çevirme ---------------- */
+function backupOriginalIfNeeded(item) {
+  if (!item.originalUrl) item.originalUrl = item.url;
+}
+
+async function applyGeometryTransform(type, angleDeg = 0) {
+  const item = queue[activeIndex];
+  if (!item || !baseImg) return log("Önce bir görsel seçmelisin.");
+  backupOriginalIfNeeded(item);
+
+  const srcW = baseImg.naturalWidth;
+  const srcH = baseImg.naturalHeight;
+
+  let dstW = srcW;
+  let dstH = srcH;
+  const rad = (angleDeg * Math.PI) / 180;
+
+  if (type === "rot90" || type === "rot270") {
+    dstW = srcH;
+    dstH = srcW;
+  } else if (type === "fineAngle") {
+    if (Math.abs(angleDeg) < 0.1) return;
+    const cos = Math.abs(Math.cos(rad));
+    const sin = Math.abs(Math.sin(rad));
+    dstW = Math.round(srcW * cos + srcH * sin);
+    dstH = Math.round(srcW * sin + srcH * cos);
+  }
+
+  // Yardımcı: Hem ana görsele hem maskeye birebir aynı matris dönüşümünü uygular
+  const transformSurface = (sourceDrawable, outW, outH) => {
+    const c = document.createElement("canvas");
+    c.width = outW;
+    c.height = outH;
+    const cctx = c.getContext("2d", { willReadFrequently: true });
+    cctx.save();
+    cctx.translate(outW / 2, outH / 2);
+
+    if (type === "rot90") cctx.rotate(Math.PI / 2);
+    else if (type === "rot270") cctx.rotate(-Math.PI / 2);
+    else if (type === "flipH") cctx.scale(-1, 1);
+    else if (type === "flipV") cctx.scale(1, -1);
+    else if (type === "fineAngle") cctx.rotate(rad);
+
+    const drawW = (type === "rot90" || type === "rot270") ? outH : (type === "fineAngle" ? outW * (srcW / dstW) : outW);
+    const drawH = (type === "rot90" || type === "rot270") ? outW : (type === "fineAngle" ? outH * (srcH / dstH) : outH);
+
+    if (type === "fineAngle") {
+      // Ölçek oranına göre kaynak boyutu koruyarak çiz
+      const sFactor = outW / dstW;
+      cctx.drawImage(sourceDrawable, (-srcW * sFactor) / 2, (-srcH * sFactor) / 2, srcW * sFactor, srcH * sFactor);
+    } else {
+      cctx.drawImage(sourceDrawable, -drawW / 2, -drawH / 2, drawW, drawH);
+    }
+    cctx.restore();
+    return c;
+  };
+
+  // 1) Tam çözünürlüklü görseli dönüştür
+  const fullImgC = transformSurface(baseImg, dstW, dstH);
+
+  // 2) Yeni çalışma boyutunu hesapla ve mevcut maskeyi aynı dönüşümle üret
+  const newScale = Math.min(1, WORK_MAX_DIM / Math.max(dstW, dstH));
+  const newWorkW = Math.max(1, Math.round(dstW * newScale));
+  const newWorkH = Math.max(1, Math.round(dstH * newScale));
+
+  // Önce maskeyi tam boyuta çıkarıp dönüştür, sonra yeni çalışma boyutuna indir (hizalama kaymasını önler)
+  const fullMaskTemp = document.createElement("canvas");
+  fullMaskTemp.width = srcW;
+  fullMaskTemp.height = srcH;
+  fullMaskTemp.getContext("2d").drawImage(maskCanvas, 0, 0, srcW, srcH);
+
+  const rotatedFullMask = transformSurface(fullMaskTemp, dstW, dstH);
+
+  const finalMaskC = document.createElement("canvas");
+  finalMaskC.width = newWorkW;
+  finalMaskC.height = newWorkH;
+  const fmCtx = finalMaskC.getContext("2d", { willReadFrequently: true });
+  fmCtx.drawImage(rotatedFullMask, 0, 0, newWorkW, newWorkH);
+
+  const blob = await new Promise((r) => fullImgC.toBlob(r, "image/png"));
+  item.url = URL.createObjectURL(blob);
+  item.isModified = true;
+  item.savedMask = fmCtx.getImageData(0, 0, newWorkW, newWorkH);
+  item.status = "Dönüştürüldü";
+
+  previewAngleDeg = 0;
+  if (el("fineAngle")) el("fineAngle").value = "0";
+  if (el("valFineAngle")) el("valFineAngle").textContent = "0°";
+  if (el("btnApplyFineAngle")) el("btnApplyFineAngle").disabled = true;
+
+  await selectItem(activeIndex);
+  log("Görsel ve maskesi hizası korunarak dönüştürüldü.");
+}
+
+/* ---------------- Şeffaf Boş Kenarları Otomatik Sıfırlama (Auto-Trim) ---------------- */
+function findAlphaBoundingBox(canvasToScan, alphaMin = 12) {
+  const w = canvasToScan.width;
+  const h = canvasToScan.height;
+  const d = canvasToScan.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+
+  let minX = w, minY = h, maxX = -1, maxY = -1;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = 0; x < w; x++) {
+      if (d[(row + x) * 4 + 3] >= alphaMin) {
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    }
+  }
+  if (maxX < minX || maxY < minY) return null;
+  return { x: minX, y: minY, w: maxX - minX + 1, h: maxY - minY + 1 };
+}
+
+// Çıktı canvas'ını şeffaf boşluklardan arındırır (Dışa aktarım sırasında da kullanılır)
+function trimCanvasTransparentBounds(srcCanvas, padPx = 12) {
+  const box = findAlphaBoundingBox(srcCanvas, 10);
+  if (!box) return srcCanvas;
+
+  const x = Math.max(0, box.x - padPx);
+  const y = Math.max(0, box.y - padPx);
+  const w = Math.min(srcCanvas.width - x, box.w + padPx * 2);
+  const h = Math.min(srcCanvas.height - y, box.h + padPx * 2);
+
+  const out = document.createElement("canvas");
+  out.width = Math.max(1, w);
+  out.height = Math.max(1, h);
+  out.getContext("2d").drawImage(srcCanvas, x, y, w, h, 0, 0, w, h);
+  return out;
+}
+
+// Sahnede tek tıkla mevcut görseli ve maskeyi şeffaf boşlukları atarak kırpar
+async function autoTrimActiveStage() {
+  const item = queue[activeIndex];
+  if (!item || !baseImg) return log("Önce bir görsel seçmelisin.");
+
+  const box = findAlphaBoundingBox(maskCanvas, 16);
+  if (!box) return log("Maske tamamen boş olduğu için kırpılacak nesne bulunamadı.");
+  if (box.w >= workW - 2 && box.h >= workH - 2) {
+    return log("Henüz etrafta şeffaf boşluk yok! Önce AI Seç, Sihirli Değnek veya Silgi ile arka planı temizle, sonra Boşluğu Sıfırla'ya bas.");
+  }
+
+  const padWork = Math.round((Number(el("trimPadding")?.value || 12) * workW) / baseImg.naturalWidth);
+  const cx = Math.max(0, box.x - padWork);
+  const cy = Math.max(0, box.y - padWork);
+  const cw = Math.min(workW - cx, box.w + padWork * 2);
+  const ch = Math.min(workH - cy, box.h + padWork * 2);
+
+  cropBox = { x: cx, y: cy, w: Math.max(16, cw), h: Math.max(16, ch) };
+  await applyCropToActiveItem("Boşluk Sıfırlandı");
+}
+
+/* ---------------- Kırpma, Kadraj & Toplu Oran Uygulama ---------------- */
 function parseAspectRatio() {
   const val = el("cropRatio")?.value || "free";
   if (val === "free") return null;
@@ -167,20 +332,31 @@ function syncCropUi() {
   const item = queue[activeIndex];
   if (el("btnApplyCrop")) el("btnApplyCrop").disabled = !hasBox;
   if (el("btnCancelCrop")) el("btnCancelCrop").disabled = !hasBox;
-  if (el("btnResetOriginal")) el("btnResetOriginal").disabled = !(item && item.originalUrl && item.isCropped);
+  if (el("btnResetOriginal")) el("btnResetOriginal").disabled = !(item && item.originalUrl && item.isModified);
   if (el("cropBar")) el("cropBar").classList.toggle("active-crop", hasBox || el("toolMode").value === "crop");
 
   if (el("cropInfo")) {
     if (hasBox && baseImg) {
       const scaleX = baseImg.naturalWidth / workW;
       const scaleY = baseImg.naturalHeight / workH;
-      const realW = Math.round(cropBox.w * scaleX);
-      const realH = Math.round(cropBox.h * scaleY);
-      el("cropInfo").textContent = `Seçili Kadraj: ${realW} x ${realH} px`;
+      el("cropInfo").textContent = `${Math.round(cropBox.w * scaleX)} x ${Math.round(cropBox.h * scaleY)} px`;
     } else {
       el("cropInfo").textContent = "";
     }
   }
+}
+
+function computeCenteredRatioRect(w, h, ratio) {
+  let cw = w;
+  let ch = h;
+  if (w / h > ratio) cw = Math.round(h * ratio);
+  else ch = Math.round(w / ratio);
+  return {
+    x: Math.round((w - cw) / 2),
+    y: Math.round((h - ch) / 2),
+    w: Math.max(16, cw),
+    h: Math.max(16, ch)
+  };
 }
 
 function initCropBox() {
@@ -188,26 +364,22 @@ function initCropBox() {
   el("toolMode").value = "crop";
   const ratio = parseAspectRatio();
 
-  let bw = workW * 0.82;
-  let bh = workH * 0.82;
-
   if (ratio) {
-    if (bw / bh > ratio) {
-      bw = bh * ratio;
-    } else {
-      bh = bw / ratio;
-    }
+    const r = computeCenteredRatioRect(Math.round(workW * 0.86), Math.round(workH * 0.86), ratio);
+    cropBox = {
+      x: Math.round((workW - r.w) / 2),
+      y: Math.round((workH - r.h) / 2),
+      w: r.w,
+      h: r.h
+    };
+  } else {
+    const bw = Math.round(workW * 0.82);
+    const bh = Math.round(workH * 0.82);
+    cropBox = { x: Math.round((workW - bw) / 2), y: Math.round((workH - bh) / 2), w: bw, h: bh };
   }
-
-  cropBox = {
-    x: Math.round((workW - bw) / 2),
-    y: Math.round((workH - bh) / 2),
-    w: Math.max(24, Math.round(bw)),
-    h: Math.max(24, Math.round(bh))
-  };
   syncCropUi();
   renderStage();
-  log("Kadraj kutusu açıldı. Ortadan sürükleyip kaydırabilir, köşelerden boyutlandırabilirsin. Enter veya 'Kırpmayı Uygula' ile kes.");
+  log("Kadraj kutusu açıldı. Ortadan sürükleyip kaydır, köşelerden boyutlandır, Enter ile kırp.");
 }
 
 function cancelCropBox() {
@@ -232,19 +404,11 @@ function reshapeCropBoxToRatio() {
   let nw = cropBox.w;
   let nh = nw / ratio;
 
-  if (nh > workH * 0.96) {
-    nh = workH * 0.96;
-    nw = nh * ratio;
-  }
-  if (nw > workW * 0.96) {
-    nw = workW * 0.96;
-    nh = nw / ratio;
-  }
+  if (nh > workH * 0.96) { nh = workH * 0.96; nw = nh * ratio; }
+  if (nw > workW * 0.96) { nw = workW * 0.96; nh = nw / ratio; }
 
-  let nx = Math.round(cx - nw / 2);
-  let ny = Math.round(cy - nh / 2);
-  nx = Math.max(0, Math.min(workW - nw, nx));
-  ny = Math.max(0, Math.min(workH - nh, ny));
+  const nx = Math.max(0, Math.min(workW - nw, Math.round(cx - nw / 2)));
+  const ny = Math.max(0, Math.min(workH - nh, Math.round(cy - nh / 2)));
 
   cropBox = { x: nx, y: ny, w: Math.max(20, Math.round(nw)), h: Math.max(20, Math.round(nh)) };
   syncCropUi();
@@ -283,31 +447,29 @@ function updateCropDrag(pt) {
   const dy = pt.y - cropDrag.startPt.y;
 
   if (cropDrag.type === "move") {
-    const nx = Math.max(0, Math.min(workW - sb.w, Math.round(sb.x + dx)));
-    const ny = Math.max(0, Math.min(workH - sb.h, Math.round(sb.y + dy)));
-    cropBox = { x: nx, y: ny, w: sb.w, h: sb.h };
+    cropBox = {
+      x: Math.max(0, Math.min(workW - sb.w, Math.round(sb.x + dx))),
+      y: Math.max(0, Math.min(workH - sb.h, Math.round(sb.y + dy))),
+      w: sb.w,
+      h: sb.h
+    };
     syncCropUi();
     renderStage();
     return;
   }
 
   if (cropDrag.type === "new") {
-    let x0 = Math.max(0, Math.min(workW, cropDrag.startPt.x));
-    let y0 = Math.max(0, Math.min(workH, cropDrag.startPt.y));
-    let x1 = Math.max(0, Math.min(workW, pt.x));
-    let y1 = Math.max(0, Math.min(workH, pt.y));
+    const x0 = Math.max(0, Math.min(workW, cropDrag.startPt.x));
+    const y0 = Math.max(0, Math.min(workH, cropDrag.startPt.y));
+    const x1 = Math.max(0, Math.min(workW, pt.x));
+    const y1 = Math.max(0, Math.min(workH, pt.y));
 
     let w = Math.max(minSize, Math.abs(x1 - x0));
     let h = Math.max(minSize, Math.abs(y1 - y0));
-
     if (ratio) {
       h = w / ratio;
-      if (y0 + h > workH) {
-        h = workH - y0;
-        w = h * ratio;
-      }
+      if (y0 + h > workH) { h = workH - y0; w = h * ratio; }
     }
-
     const nx = x1 >= x0 ? x0 : Math.max(0, x0 - w);
     const ny = y1 >= y0 ? y0 : Math.max(0, y0 - h);
     cropBox = {
@@ -321,11 +483,7 @@ function updateCropDrag(pt) {
     return;
   }
 
-  // Köşe ve kenar boyutlandırma
-  let left = sb.x;
-  let right = sb.x + sb.w;
-  let top = sb.y;
-  let bottom = sb.y + sb.h;
+  let left = sb.x, right = sb.x + sb.w, top = sb.y, bottom = sb.y + sb.h;
   const t = cropDrag.type;
 
   if (t.includes("w")) left = Math.max(0, Math.min(right - minSize, sb.x + dx));
@@ -339,23 +497,14 @@ function updateCropDrag(pt) {
   if (ratio) {
     if (t === "n" || t === "s") {
       nw = nh * ratio;
-      if (left + nw > workW) {
-        nw = workW - left;
-        nh = nw / ratio;
-      }
+      if (left + nw > workW) { nw = workW - left; nh = nw / ratio; }
       right = left + nw;
-      if (t === "n") top = bottom - nh;
-      else bottom = top + nh;
+      if (t === "n") top = bottom - nh; else bottom = top + nh;
     } else {
       nh = nw / ratio;
-      if (top + nh > workH) {
-        nh = workH - top;
-        nw = nh * ratio;
-      }
-      if (t.includes("w")) left = right - nw;
-      else right = left + nw;
-      if (t.includes("n")) top = bottom - nh;
-      else bottom = top + nh;
+      if (top + nh > workH) { nh = workH - top; nw = nh * ratio; }
+      if (t.includes("w")) left = right - nw; else right = left + nw;
+      if (t.includes("n")) top = bottom - nh; else bottom = top + nh;
     }
   }
 
@@ -369,16 +518,12 @@ function updateCropDrag(pt) {
   renderStage();
 }
 
-async function applyCropToActiveItem() {
+async function applyCropToActiveItem(badgeLabel = "Kırpıldı") {
   const item = queue[activeIndex];
   if (!item || !baseImg || !cropBox) return;
 
-  // İlk kez kırpılıyorsa orijinal görseli yedekle
-  if (!item.originalUrl) {
-    item.originalUrl = item.url;
-  }
+  backupOriginalIfNeeded(item);
 
-  // Orijinal doğal çözünürlükte koordinatları hesapla
   const scaleX = baseImg.naturalWidth / workW;
   const scaleY = baseImg.naturalHeight / workH;
 
@@ -387,13 +532,11 @@ async function applyCropToActiveItem() {
   const sw = Math.max(16, Math.min(baseImg.naturalWidth - sx, Math.round(cropBox.w * scaleX)));
   const sh = Math.max(16, Math.min(baseImg.naturalHeight - sy, Math.round(cropBox.h * scaleY)));
 
-  // 1) Orijinal görseli kırp
   const fullCropC = document.createElement("canvas");
   fullCropC.width = sw;
   fullCropC.height = sh;
   fullCropC.getContext("2d").drawImage(baseImg, sx, sy, sw, sh, 0, 0, sw, sh);
 
-  // 2) Mevcut maskeyi aynı oranda kırp ve yeni çalışma boyutuna ölçekle
   const newScale = Math.min(1, WORK_MAX_DIM / Math.max(sw, sh));
   const newWorkW = Math.max(1, Math.round(sw * newScale));
   const newWorkH = Math.max(1, Math.round(sh * newScale));
@@ -406,32 +549,99 @@ async function applyCropToActiveItem() {
 
   const blob = await new Promise((r) => fullCropC.toBlob(r, "image/png"));
   item.url = URL.createObjectURL(blob);
-  item.isCropped = true;
+  item.isModified = true;
   item.savedMask = cmCtx.getImageData(0, 0, newWorkW, newWorkH);
-  item.status = "Kırpıldı";
+  item.status = badgeLabel;
 
   cropBox = null;
   cropDrag = null;
   if (el("toolMode").value === "crop") el("toolMode").value = "brush";
 
   await selectItem(activeIndex);
-  log(`Görsel ve maskesi ${sw}x${sh} px boyutunda kırpıldı.`);
+  log(`${badgeLabel}: ${sw} x ${sh} px.`);
+}
+
+// Seçili en-boy oranını (1:1, 16:9 vb.) tüm kuyruğa merkezden topluca uygular
+async function applyRatioCropToAllQueue() {
+  if (!queue.length) return log("Önce kuyruğa görsel eklemelisin.");
+  const ratio = parseAspectRatio();
+  if (!ratio) {
+    return log("Toplu kadraj için önce oran listesinden sabit bir oran (ör. 1:1 veya 16:9) seçmelisin.");
+  }
+
+  const ratioLabel = el("cropRatio").value;
+  let count = 0;
+
+  for (let i = 0; i < queue.length; i++) {
+    const item = queue[i];
+    if (item.corsError) continue;
+
+    try {
+      backupOriginalIfNeeded(item);
+      const img = await loadImageElement(item.url);
+      const fullRect = computeCenteredRatioRect(img.naturalWidth, img.naturalHeight, ratio);
+
+      const fullC = document.createElement("canvas");
+      fullC.width = fullRect.w;
+      fullC.height = fullRect.h;
+      fullC.getContext("2d").drawImage(
+        img,
+        fullRect.x, fullRect.y, fullRect.w, fullRect.h,
+        0, 0, fullRect.w, fullRect.h
+      );
+
+      // Varsa kayıtlı maskeyi de aynı merkez oranla kes
+      if (item.savedMask) {
+        const oldMaskC = document.createElement("canvas");
+        oldMaskC.width = item.savedMask.width;
+        oldMaskC.height = item.savedMask.height;
+        oldMaskC.getContext("2d").putImageData(item.savedMask, 0, 0);
+
+        const mRect = computeCenteredRatioRect(oldMaskC.width, oldMaskC.height, ratio);
+        const newScale = Math.min(1, WORK_MAX_DIM / Math.max(fullRect.w, fullRect.h));
+        const nW = Math.max(1, Math.round(fullRect.w * newScale));
+        const nH = Math.max(1, Math.round(fullRect.h * newScale));
+
+        const nmC = document.createElement("canvas");
+        nmC.width = nW;
+        nmC.height = nH;
+        const nmCtx = nmC.getContext("2d", { willReadFrequently: true });
+        nmCtx.drawImage(oldMaskC, mRect.x, mRect.y, mRect.w, mRect.h, 0, 0, nW, nH);
+        item.savedMask = nmCtx.getImageData(0, 0, nW, nH);
+      }
+
+      const blob = await new Promise((r) => fullC.toBlob(r, "image/png"));
+      item.url = URL.createObjectURL(blob);
+      item.isModified = true;
+      item.status = `Kadraj ${ratioLabel}`;
+      count++;
+    } catch {
+      // Hatalı görseli atla
+    }
+  }
+
+  renderQueue();
+  if (activeIndex >= 0) await selectItem(activeIndex);
+  log(`Toplu kadraj tamamlandı: ${count} görsel ${ratioLabel} oranına getirildi.`);
 }
 
 async function resetOriginalImage() {
   const item = queue[activeIndex];
   if (!item || !item.originalUrl) return;
   item.url = item.originalUrl;
-  item.isCropped = false;
+  item.isModified = false;
   item.savedMask = null;
   item.aiMasked = false;
   item.status = "Orijinal";
   cropBox = null;
+  previewAngleDeg = 0;
+  if (el("fineAngle")) el("fineAngle").value = "0";
+  if (el("valFineAngle")) el("valFineAngle").textContent = "0°";
   await selectItem(activeIndex);
-  log("Görsel ilk yüklenen orijinal boyutuna döndürüldü.");
+  log("Görsel ilk yüklenen orijinal haline döndürüldü.");
 }
 
-/* ---------------- Tarayıcı İçi AI (Tekil & Toplu Kuyruk) ---------------- */
+/* ---------------- Tarayıcı İçi AI (Tekil, Toplu & Tam Otomatik Fabrika Hattı) ---------------- */
 async function getBrowserAiModel() {
   if (!aiSegmenterPromise) {
     aiSegmenterPromise = (async () => {
@@ -484,8 +694,7 @@ async function generateAiMaskImageData(imgElement) {
   offCanvas.height = targetH;
   offCanvas.getContext("2d").drawImage(imgElement, 0, 0, targetW, targetH);
 
-  const dataUrl = offCanvas.toDataURL("image/png");
-  const rawImage = await tf.RawImage.fromURL(dataUrl);
+  const rawImage = await tf.RawImage.fromURL(offCanvas.toDataURL("image/png"));
   const { pixel_values } = await processor(rawImage);
   const { output } = await model({ input: pixel_values });
 
@@ -497,31 +706,17 @@ async function generateAiMaskImageData(imgElement) {
   for (let i = 0; i < alphaArr.length; i++) {
     const a = alphaArr[i];
     const o = i * 4;
-    md[o] = 255;
-    md[o + 1] = 255;
-    md[o + 2] = 255;
+    md[o] = 255; md[o + 1] = 255; md[o + 2] = 255;
     md[o + 3] = a < 28 ? 0 : a > 235 ? 255 : a;
   }
   return maskImg;
-}
-
-function loadImageElement(src) {
-  return new Promise((resolve, reject) => {
-    const img = new Image();
-    img.onload = () => resolve(img);
-    img.onerror = () => reject(new Error("Görsel okunamadı"));
-    img.src = src;
-  });
 }
 
 async function runAiAutoMask() {
   if (!baseImg || isAiRunning || isBatchAiRunning) return;
   const btn = el("btnAiSegment");
   isAiRunning = true;
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = "AI Çalışıyor...";
-  }
+  if (btn) { btn.disabled = true; btn.textContent = "AI..."; }
 
   try {
     const { device } = await getBrowserAiModel();
@@ -536,47 +731,45 @@ async function runAiAutoMask() {
     captureMaskSnapshot();
     renderQueue();
     renderStage();
-    log("AI otomatik seçim tamamlandı! Çokgen Kement (P/O) veya Fırça (B/E) ile rötuşlayabilirsin.");
+    log("AI seçimi tamamlandı! İstersen 'Boşluğu Sıfırla (Trim)' ile etrafı daraltabilirsin.");
   } catch (err) {
     aiSegmenterPromise = null;
-    log(`AI modeli çalıştırılamadı (${err?.message || "bağlantı/WASM hatası"}).`);
+    log(`AI çalıştırılamadı (${err?.message || "bağlantı/WASM hatası"}).`);
   } finally {
     isAiRunning = false;
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = "AI Otomatik Seç";
-    }
+    if (btn) { btn.disabled = false; btn.textContent = "AI Seç"; }
   }
 }
 
-async function runBatchAiMask(forceAll = false) {
+async function runBatchAiMask(forceAll = false, autoExportAfter = false) {
   if (!queue.length) return log("Önce kuyruğa görsel eklemelisin.");
-  if (isAiRunning && !isBatchAiRunning) return log("Şu an tekil AI işlemi çalışıyor, bitmesini bekleyin.");
+  if (isAiRunning && !isBatchAiRunning) return log("Tekil AI işlemi bitmeden başlatılamaz.");
 
   const batchBtn = el("btnBatchAi");
+  const pipeBtn = el("btnAutoPipeline");
   const singleBtn = el("btnAiSegment");
 
   if (isBatchAiRunning) {
     cancelBatchAi = true;
     if (batchBtn) batchBtn.textContent = "Durduruluyor...";
-    log("Toplu AI maskeleme mevcut görsel bitince durdurulacak...");
     return;
   }
 
   const targets = queue
     .map((item, idx) => ({ item, idx }))
-    .filter(({ item }) => !item.corsError && (forceAll || (!item.aiMasked && !item.done)));
+    .filter(({ item }) => !item.corsError && (forceAll || autoExportAfter || (!item.aiMasked && !item.done)));
 
   if (!targets.length) {
-    return log("Uygun görsellerin tümü zaten maskelenmiş. Baştan işlemek için Shift+Tık yapın.");
+    return log("Uygun görseller zaten maskelenmiş. Yeniden işlemek için Shift+Tık yapın.");
   }
 
   isBatchAiRunning = true;
   cancelBatchAi = false;
   if (singleBtn) singleBtn.disabled = true;
+  if (pipeBtn && !autoExportAfter) pipeBtn.disabled = true;
   if (batchBtn) {
     batchBtn.classList.add("danger");
-    batchBtn.textContent = `AI Durdur (0/${targets.length})`;
+    batchBtn.textContent = `Durdur (0/${targets.length})`;
   }
 
   let completed = 0;
@@ -585,51 +778,52 @@ async function runBatchAiMask(forceAll = false) {
     const { device } = await getBrowserAiModel();
     for (let t = 0; t < targets.length; t++) {
       if (cancelBatchAi) break;
-
       const { item, idx } = targets[t];
       item.status = "AI İşliyor...";
       renderQueue();
-      if (batchBtn) batchBtn.textContent = `AI Durdur (${t + 1}/${targets.length})`;
-      log(`[${t + 1}/${targets.length}] AI maskesi hazırlanıyor (${device.toUpperCase()}): ${item.name}`);
+      if (batchBtn) batchBtn.textContent = `Durdur (${t + 1}/${targets.length})`;
+      log(`[${t + 1}/${targets.length}] AI işliyor (${device.toUpperCase()}): ${item.name}`);
 
       try {
-        const imgEl = await loadImageElement(item.url);
-        const maskImg = await generateAiMaskImageData(imgEl);
+        if (!item.aiMasked || forceAll) {
+          const imgEl = await loadImageElement(item.url);
+          const maskImg = await generateAiMaskImageData(imgEl);
+          item.savedMask = maskImg;
+          item.aiMasked = true;
+          item.status = "AI Hazır";
+        }
 
-        item.savedMask = maskImg;
-        item.aiMasked = true;
-        item.status = "AI Hazır";
-        completed++;
-
-        if (idx === activeIndex && workW === maskImg.width && workH === maskImg.height) {
-          maskCtx.putImageData(maskImg, 0, 0);
+        if (autoExportAfter) {
+          await selectItem(idx);
+          await new Promise((r) => setTimeout(r, 50));
+          await exportCurrent("styled");
+        } else if (idx === activeIndex && item.savedMask && workW === item.savedMask.width) {
+          maskCtx.putImageData(item.savedMask, 0, 0);
           captureMaskSnapshot();
           renderStage();
         }
+        completed++;
       } catch {
         item.status = "AI Hata";
       }
 
       renderQueue();
-      await new Promise((r) => setTimeout(r, 40));
+      await new Promise((r) => setTimeout(r, 35));
     }
 
-    if (cancelBatchAi) {
-      log(`Toplu AI durduruldu. ${completed}/${targets.length} görsel hazırlandı.`);
-    } else {
-      log(`Toplu AI bitti! ${completed} görselin maskesi hazır.`);
-      if (activeIndex === -1 && queue.length > 0) {
-        const firstReady = queue.findIndex((q) => !q.corsError);
-        if (firstReady !== -1) selectItem(firstReady);
-      }
-    }
+    log(cancelBatchAi
+      ? `İşlem durduruldu (${completed}/${targets.length}).`
+      : autoExportAfter
+        ? `Tam otomatik işlem bitti! ${completed} görsel maskelenip kaydedildi.`
+        : `Toplu AI bitti! ${completed} görselin maskesi hazır.`);
   } catch (err) {
     aiSegmenterPromise = null;
-    log(`Toplu AI başlatılamadı (${err?.message || "model yükleme hatası"}).`);
+    log(`Toplu AI hatası: ${err?.message || "model yüklenemedi"}.`);
   } finally {
     isBatchAiRunning = false;
     cancelBatchAi = false;
     if (singleBtn) singleBtn.disabled = false;
+    if (pipeBtn) pipeBtn.disabled = false;
     if (batchBtn) {
       batchBtn.classList.remove("danger");
       batchBtn.textContent = "Toplu AI Maskele (Kuyruk)";
@@ -637,11 +831,10 @@ async function runBatchAiMask(forceAll = false) {
   }
 }
 
-/* ---------------- Maske Daralt, Genişlet & Delik Kapat ---------------- */
+/* ---------------- Maske Morfoloji & Temizlik ---------------- */
 function morphMask(mode = "shrink") {
   if (!baseImg || !workW || !workH) return;
-  const radNode = el("morphRadius");
-  const radius = Math.max(1, Math.min(5, radNode ? Number(radNode.value) : 2));
+  const radius = Math.max(1, Math.min(5, Number(el("morphRadius")?.value || 2)));
   const rSq = radius * radius;
 
   const offsets = [];
@@ -668,8 +861,7 @@ function morphMask(mode = "shrink") {
         if (srcAlpha[idx] === 0) { outAlpha[idx] = 0; continue; }
         let minA = 255;
         for (let k = 0; k < offsets.length; k++) {
-          const nx = x + offsets[k][0];
-          const ny = y + offsets[k][1];
+          const nx = x + offsets[k][0], ny = y + offsets[k][1];
           if (nx < 0 || nx >= workW || ny < 0 || ny >= workH) continue;
           const a = srcAlpha[ny * workW + nx];
           if (a < minA) { minA = a; if (minA === 0) break; }
@@ -679,8 +871,7 @@ function morphMask(mode = "shrink") {
         if (srcAlpha[idx] === 255) { outAlpha[idx] = 255; continue; }
         let maxA = 0;
         for (let k = 0; k < offsets.length; k++) {
-          const nx = x + offsets[k][0];
-          const ny = y + offsets[k][1];
+          const nx = x + offsets[k][0], ny = y + offsets[k][1];
           if (nx < 0 || nx >= workW || ny < 0 || ny >= workH) continue;
           const a = srcAlpha[ny * workW + nx];
           if (a > maxA) { maxA = a; if (maxA === 255) break; }
@@ -691,8 +882,7 @@ function morphMask(mode = "shrink") {
   }
 
   for (let i = 0; i < total; i++) {
-    const o = i * 4;
-    const a = outAlpha[i];
+    const o = i * 4, a = outAlpha[i];
     if (a > 0) { d[o] = 255; d[o + 1] = 255; d[o + 2] = 255; }
     d[o + 3] = a;
   }
@@ -700,7 +890,7 @@ function morphMask(mode = "shrink") {
   maskCtx.putImageData(imgData, 0, 0);
   captureMaskSnapshot();
   renderStage();
-  log(isShrink ? `Maske ${radius} px içeri daraltıldı.` : `Maske ${radius} px dışarı genişletildi.`);
+  log(isShrink ? `Maske ${radius} px daraltıldı.` : `Maske ${radius} px genişletildi.`);
 }
 
 function fillMaskHoles(maxHolePixels = 4500) {
@@ -714,8 +904,7 @@ function fillMaskHoles(maxHolePixels = 4500) {
 
   for (let idx = 0; idx < total; idx++) {
     if (visited[idx] || d[idx * 4 + 3] >= 128) continue;
-    let top = 0;
-    let touchesBorder = false;
+    let top = 0, touchesBorder = false;
     const hole = [];
     stack[top++] = idx;
     visited[idx] = 1;
@@ -723,25 +912,15 @@ function fillMaskHoles(maxHolePixels = 4500) {
     while (top > 0) {
       const cur = stack[--top];
       hole.push(cur);
-      const x = cur % workW;
-      const y = (cur / workW) | 0;
+      const x = cur % workW, y = (cur / workW) | 0;
       if (x === 0 || x === workW - 1 || y === 0 || y === workH - 1) touchesBorder = true;
 
-      const nbs = [
-        x > 0 ? cur - 1 : -1,
-        x < workW - 1 ? cur + 1 : -1,
-        y > 0 ? cur - workW : -1,
-        y < workH - 1 ? cur + workW : -1
-      ];
+      const nbs = [x > 0 ? cur - 1 : -1, x < workW - 1 ? cur + 1 : -1, y > 0 ? cur - workW : -1, y < workH - 1 ? cur + workW : -1];
       for (let n = 0; n < 4; n++) {
         const nb = nbs[n];
-        if (nb >= 0 && !visited[nb] && d[nb * 4 + 3] < 128) {
-          visited[nb] = 1;
-          stack[top++] = nb;
-        }
+        if (nb >= 0 && !visited[nb] && d[nb * 4 + 3] < 128) { visited[nb] = 1; stack[top++] = nb; }
       }
     }
-
     if (!touchesBorder && hole.length <= maxHolePixels) {
       for (let k = 0; k < hole.length; k++) {
         const o = hole[k] * 4;
@@ -754,23 +933,20 @@ function fillMaskHoles(maxHolePixels = 4500) {
   maskCtx.putImageData(imgData, 0, 0);
   captureMaskSnapshot();
   renderStage();
-  log(`Maske içindeki kapalı delikler dolduruldu (${filledCount.toLocaleString("tr-TR")} px).`);
+  log(`Kapalı iç delikler dolduruldu (${filledCount.toLocaleString("tr-TR")} px).`);
 }
 
-/* ---------------- Sihirli Değnek (Magic Wand) ---------------- */
 function applyMagicWand(pt, addToMask = false) {
   if (!baseImg || !sourcePixels) return;
   const sx = Math.max(0, Math.min(workW - 1, Math.round(pt.x)));
   const sy = Math.max(0, Math.min(workH - 1, Math.round(pt.y)));
 
-  const tolerance = el("wandTolerance") ? Number(el("wandTolerance").value) : 32;
+  const tolerance = Number(el("wandTolerance")?.value || 32);
   const contiguous = el("wandContiguous") ? el("wandContiguous").checked : true;
   const maxDistSq = Math.pow(tolerance * 2.15, 2) * 3;
 
   const seedOffset = (sy * workW + sx) * 4;
-  const sr = sourcePixels[seedOffset];
-  const sg = sourcePixels[seedOffset + 1];
-  const sb = sourcePixels[seedOffset + 2];
+  const sr = sourcePixels[seedOffset], sg = sourcePixels[seedOffset + 1], sb = sourcePixels[seedOffset + 2];
 
   const maskImg = maskCtx.getImageData(0, 0, workW, workH);
   const md = maskImg.data;
@@ -779,45 +955,36 @@ function applyMagicWand(pt, addToMask = false) {
 
   const matchesSeed = (pixelIdx) => {
     const o = pixelIdx * 4;
-    const dr = sourcePixels[o] - sr;
-    const dg = sourcePixels[o + 1] - sg;
-    const db = sourcePixels[o + 2] - sb;
+    const dr = sourcePixels[o] - sr, dg = sourcePixels[o + 1] - sg, db = sourcePixels[o + 2] - sb;
     return (dr * dr * 0.85 + dg * dg * 1.15 + db * db) <= maxDistSq;
   };
 
   const writeMaskPixel = (pixelIdx) => {
     const o = pixelIdx * 4;
-    if (addToMask) {
-      md[o] = 255; md[o + 1] = 255; md[o + 2] = 255; md[o + 3] = 255;
-    } else {
-      md[o + 3] = 0;
-    }
+    if (addToMask) { md[o] = 255; md[o + 1] = 255; md[o + 2] = 255; md[o + 3] = 255; }
+    else { md[o + 3] = 0; }
     affected++;
   };
 
   if (contiguous) {
     const visited = new Uint8Array(total);
     const stack = new Int32Array(total);
-    const startIdx = sy * workW + sx;
     let top = 0;
+    const startIdx = sy * workW + sx;
     stack[top++] = startIdx;
     visited[startIdx] = 1;
 
     while (top > 0) {
       const cur = stack[--top];
       writeMaskPixel(cur);
-      const x = cur % workW;
-      const y = (cur / workW) | 0;
-
+      const x = cur % workW, y = (cur / workW) | 0;
       if (x > 0 && !visited[cur - 1] && matchesSeed(cur - 1)) { visited[cur - 1] = 1; stack[top++] = cur - 1; }
       if (x < workW - 1 && !visited[cur + 1] && matchesSeed(cur + 1)) { visited[cur + 1] = 1; stack[top++] = cur + 1; }
       if (y > 0 && !visited[cur - workW] && matchesSeed(cur - workW)) { visited[cur - workW] = 1; stack[top++] = cur - workW; }
       if (y < workH - 1 && !visited[cur + workW] && matchesSeed(cur + workW)) { visited[cur + workW] = 1; stack[top++] = cur + workW; }
     }
   } else {
-    for (let idx = 0; idx < total; idx++) {
-      if (matchesSeed(idx)) writeMaskPixel(idx);
-    }
+    for (let idx = 0; idx < total; idx++) if (matchesSeed(idx)) writeMaskPixel(idx);
   }
 
   maskCtx.putImageData(maskImg, 0, 0);
@@ -826,7 +993,6 @@ function applyMagicWand(pt, addToMask = false) {
   log(`Sihirli Değnek: ${affected.toLocaleString("tr-TR")} px ${addToMask ? "eklendi" : "silindi"}.`);
 }
 
-/* ---------------- Maske Yardımcı İşlemleri ---------------- */
 function fillMaskAll() {
   if (!baseImg) return;
   maskCtx.globalCompositeOperation = "source-over";
@@ -834,7 +1000,6 @@ function fillMaskAll() {
   maskCtx.fillRect(0, 0, workW, workH);
   captureMaskSnapshot();
   renderStage();
-  log("Tüm sahne maskeye dahil edildi.");
 }
 
 function clearMaskAll() {
@@ -842,7 +1007,6 @@ function clearMaskAll() {
   maskCtx.clearRect(0, 0, workW, workH);
   captureMaskSnapshot();
   renderStage();
-  log("Maske sıfırlandı.");
 }
 
 function invertMask() {
@@ -850,13 +1014,11 @@ function invertMask() {
   const imgData = maskCtx.getImageData(0, 0, workW, workH);
   const d = imgData.data;
   for (let i = 0; i < d.length; i += 4) {
-    d[i] = 255; d[i + 1] = 255; d[i + 2] = 255;
-    d[i + 3] = 255 - d[i + 3];
+    d[i] = 255; d[i + 1] = 255; d[i + 2] = 255; d[i + 3] = 255 - d[i + 3];
   }
   maskCtx.putImageData(imgData, 0, 0);
   captureMaskSnapshot();
   renderStage();
-  log("Maske ters çevrildi.");
 }
 
 function cleanMaskIslands(minPixels = 180) {
@@ -877,31 +1039,21 @@ function cleanMaskIslands(minPixels = 180) {
     while (top > 0) {
       const cur = stack[--top];
       comp.push(cur);
-      const x = cur % workW;
-      const y = (cur / workW) | 0;
-      const nbs = [
-        x > 0 ? cur - 1 : -1,
-        x < workW - 1 ? cur + 1 : -1,
-        y > 0 ? cur - workW : -1,
-        y < workH - 1 ? cur + workW : -1
-      ];
+      const x = cur % workW, y = (cur / workW) | 0;
+      const nbs = [x > 0 ? cur - 1 : -1, x < workW - 1 ? cur + 1 : -1, y > 0 ? cur - workW : -1, y < workH - 1 ? cur + workW : -1];
       for (let n = 0; n < 4; n++) {
         const nb = nbs[n];
-        if (nb >= 0 && !visited[nb] && d[nb * 4 + 3] >= 128) {
-          visited[nb] = 1;
-          stack[top++] = nb;
-        }
+        if (nb >= 0 && !visited[nb] && d[nb * 4 + 3] >= 128) { visited[nb] = 1; stack[top++] = nb; }
       }
     }
     if (comp.length < minPixels) {
       for (let k = 0; k < comp.length; k++) d[comp[k] * 4 + 3] = 0;
     }
   }
-
   maskCtx.putImageData(imgData, 0, 0);
   captureMaskSnapshot();
   renderStage();
-  log("Kopuk ufak gürültü adacıkları silindi.");
+  log("Ufak gürültü adacıkları silindi.");
 }
 
 /* ---------------- Kuyruk Yönetimi ---------------- */
@@ -937,7 +1089,7 @@ function renderQueue() {
     li.onclick = () => {
       if (item.corsError) {
         pendingCorsIndex = i;
-        log("CORS korumalı URL: Sağdaki bağlantıdan açıp Resmi Kopyala -> Ctrl+V ile yapıştır.");
+        log("CORS korumalı URL: Sağdaki bağlantıdan açıp Resmi Kopyala -> Ctrl+V yap.");
         return;
       }
       selectItem(i);
@@ -958,6 +1110,10 @@ async function selectItem(index) {
   lastBrushAnchor = null;
   cropBox = null;
   cropDrag = null;
+  previewAngleDeg = 0;
+  if (el("fineAngle")) el("fineAngle").value = "0";
+  if (el("valFineAngle")) el("valFineAngle").textContent = "0°";
+  if (el("btnApplyFineAngle")) el("btnApplyFineAngle").disabled = true;
   renderQueue();
 
   return new Promise((resolve) => {
@@ -991,18 +1147,15 @@ async function selectItem(index) {
       resetZoom();
       syncCropUi();
       renderStage();
-      log(`Hazır: ${item.name} (${img.naturalWidth}x${img.naturalHeight})${item.aiMasked ? " — AI maskesi yüklendi" : ""}`);
+      log(`Hazır: ${item.name} (${img.naturalWidth}x${img.naturalHeight})`);
       resolve();
     };
-    img.onerror = () => {
-      log(`Görsel okunamadı: ${item.name}`);
-      resolve();
-    };
+    img.onerror = () => { log(`Görsel okunamadı: ${item.name}`); resolve(); };
     img.src = item.url;
   });
 }
 
-/* ---------------- Sobel Kenar & Gelişmiş Stil Motoru ---------------- */
+/* ---------------- Sobel Kenar, Sticker Kontur & Stil Motoru ---------------- */
 function getSettings() {
   return {
     styleMode: el("styleMode").value,
@@ -1010,7 +1163,10 @@ function getSettings() {
     edgeThickness: Number(el("edgeThickness").value),
     colorLevels: Number(el("colorLevels").value),
     contrast: Number(el("contrastVal").value) / 100,
+    outlineWidth: Number(el("outlineWidth")?.value || 0),
+    outlineColor: el("outlineColor")?.value || "#ffffff",
     bgMode: el("bgMode").value,
+    bgCustomColor: el("bgCustomColor")?.value || "#1e293b",
     feather: Number(el("maskFeather").value)
   };
 }
@@ -1027,20 +1183,14 @@ function computeSobelEdges(srcData, w, h, threshold, thickness) {
   for (let y = 1; y < h - 1; y++) {
     for (let x = 1; x < w - 1; x++) {
       const idx = y * w + x;
-      const gx =
-        -gray[idx - w - 1] + gray[idx - w + 1] +
-        -2 * gray[idx - 1] + 2 * gray[idx + 1] +
-        -gray[idx + w - 1] + gray[idx + w + 1];
-      const gy =
-        -gray[idx - w - 1] - 2 * gray[idx - w] - gray[idx - w + 1] +
-        gray[idx + w - 1] + 2 * gray[idx + w] + gray[idx + w + 1];
+      const gx = -gray[idx - w - 1] + gray[idx - w + 1] - 2 * gray[idx - 1] + 2 * gray[idx + 1] - gray[idx + w - 1] + gray[idx + w + 1];
+      const gy = -gray[idx - w - 1] - 2 * gray[idx - w] - gray[idx - w + 1] + gray[idx + w - 1] + 2 * gray[idx + w] + gray[idx + w + 1];
       const mag = Math.hypot(gx, gy);
       if (mag > cut) edge[idx] = Math.min(255, ((mag - cut) * 1.6) | 0);
     }
   }
 
   if (thickness <= 1) return edge;
-
   const out = new Uint8Array(edge);
   const rad = thickness - 1;
   for (let y = rad; y < h - rad; y++) {
@@ -1068,6 +1218,28 @@ function buildFeatheredMask(maskSource, w, h, featherPx) {
   return c;
 }
 
+// Dekupe edilen nesnenin etrafına pürüzsüz Sticker / Dış Kontur çizer
+function drawStickerOutline(targetCtx, cutCanvas, widthPx, colorHex) {
+  if (widthPx <= 0) return;
+  const w = cutCanvas.width;
+  const h = cutCanvas.height;
+
+  const silhouette = document.createElement("canvas");
+  silhouette.width = w;
+  silhouette.height = h;
+  const sctx = silhouette.getContext("2d");
+  sctx.drawImage(cutCanvas, 0, 0);
+  sctx.globalCompositeOperation = "source-in";
+  sctx.fillStyle = colorHex;
+  sctx.fillRect(0, 0, w, h);
+
+  const steps = Math.max(12, Math.min(32, widthPx * 3));
+  for (let i = 0; i < steps; i++) {
+    const ang = (i / steps) * Math.PI * 2;
+    targetCtx.drawImage(silhouette, Math.cos(ang) * widthPx, Math.sin(ang) * widthPx);
+  }
+}
+
 function renderStyledResult(sourceImg, maskSource, targetW, targetH, cfg) {
   const out = document.createElement("canvas");
   out.width = targetW;
@@ -1091,9 +1263,9 @@ function renderStyledResult(sourceImg, maskSource, targetW, targetH, cfg) {
         const p = y * targetW + x;
         const i = p * 4;
 
-        let r = Math.max(0, Math.min(255, (d[i] - 128) * cfg.contrast + 128));
-        let g = Math.max(0, Math.min(255, (d[i + 1] - 128) * cfg.contrast + 128));
-        let b = Math.max(0, Math.min(255, (d[i + 2] - 128) * cfg.contrast + 128));
+        const r = Math.max(0, Math.min(255, (d[i] - 128) * cfg.contrast + 128));
+        const g = Math.max(0, Math.min(255, (d[i + 1] - 128) * cfg.contrast + 128));
+        const b = Math.max(0, Math.min(255, (d[i + 2] - 128) * cfg.contrast + 128));
 
         const lum = 0.299 * r + 0.587 * g + 0.114 * b;
         const e = edges[p];
@@ -1113,9 +1285,8 @@ function renderStyledResult(sourceImg, maskSource, targetW, targetH, cfg) {
           const cell = 5;
           const cx = (x % cell) - cell / 2;
           const cy = (y % cell) - cell / 2;
-          const dist = Math.hypot(cx, cy);
           const maxRad = (1 - lum / 255) * (cell * 0.72);
-          const dot = dist < maxRad || e > 85 ? 24 : 248;
+          const dot = Math.hypot(cx, cy) < maxRad || e > 85 ? 24 : 248;
           d[i] = dot; d[i + 1] = dot; d[i + 2] = dot;
         } else if (cfg.styleMode === "mono_ink") {
           const bw = lum > 135 && e < 70 ? 250 : 22;
@@ -1136,7 +1307,8 @@ function renderStyledResult(sourceImg, maskSource, targetW, targetH, cfg) {
     sctx.putImageData(imgData, 0, 0);
   }
 
-  const featheredMask = buildFeatheredMask(maskSource, targetW, targetH, cfg.feather);
+  const scaleFactor = targetW / Math.max(1, workW);
+  const featheredMask = buildFeatheredMask(maskSource, targetW, targetH, cfg.feather * scaleFactor);
   sctx.globalCompositeOperation = "destination-in";
   sctx.drawImage(featheredMask, 0, 0, targetW, targetH);
 
@@ -1146,31 +1318,35 @@ function renderStyledResult(sourceImg, maskSource, targetW, targetH, cfg) {
   } else if (cfg.bgMode === "white") {
     octx.fillStyle = "#ffffff";
     octx.fillRect(0, 0, targetW, targetH);
+  } else if (cfg.bgMode === "custom") {
+    octx.fillStyle = cfg.bgCustomColor;
+    octx.fillRect(0, 0, targetW, targetH);
+  }
+
+  if (cfg.outlineWidth > 0) {
+    drawStickerOutline(octx, srcC, Math.round(cfg.outlineWidth * scaleFactor), cfg.outlineColor);
   }
 
   octx.drawImage(srcC, 0, 0);
   return out;
 }
 
-/* ---------------- Sahne Çizimi & Kadraj Örtüsü ---------------- */
+/* ---------------- Sahne Çizimi ---------------- */
 function drawCropOverlay() {
   if (!cropBox) return;
   const { x, y, w, h } = cropBox;
 
   ctx.save();
-  // Kadraj dışını karart
   ctx.fillStyle = "rgba(8, 11, 16, 0.62)";
   ctx.fillRect(0, 0, workW, y);
   ctx.fillRect(0, y + h, workW, workH - (y + h));
   ctx.fillRect(0, y, x, h);
   ctx.fillRect(x + w, y, workW - (x + w), h);
 
-  // Ana çerçeve
   ctx.strokeStyle = "#4c8dff";
   ctx.lineWidth = 2;
   ctx.strokeRect(x, y, w, h);
 
-  // 1/3 kuralı (Rule of Thirds) ızgara çizgileri
   ctx.strokeStyle = "rgba(255, 255, 255, 0.32)";
   ctx.lineWidth = 1;
   ctx.beginPath();
@@ -1180,7 +1356,6 @@ function drawCropOverlay() {
   ctx.moveTo(x, y + (2 * h) / 3); ctx.lineTo(x + w, y + (2 * h) / 3);
   ctx.stroke();
 
-  // Köşe ve kenar tutamaçları
   const handles = [
     [x, y], [x + w / 2, y], [x + w, y],
     [x, y + h / 2], [x + w, y + h / 2],
@@ -1204,6 +1379,13 @@ function renderStage() {
 
   const styledC = renderStyledResult(baseImg, maskCanvas, workW, workH, cfg);
   ctx.clearRect(0, 0, workW, workH);
+
+  ctx.save();
+  if (Math.abs(previewAngleDeg) >= 0.1) {
+    ctx.translate(workW / 2, workH / 2);
+    ctx.rotate((previewAngleDeg * Math.PI) / 180);
+    ctx.translate(-workW / 2, -workH / 2);
+  }
 
   const ghost = Number(el("ghostOpacity").value) / 100;
   if (ghost > 0 && cfg.bgMode === "transparent") {
@@ -1248,12 +1430,11 @@ function renderStage() {
     tctx.fillRect(0, 0, workW, workH);
     ctx.drawImage(tint, 0, 0);
   }
+  ctx.restore();
 
-  // Kadraj kutusu aktifse çiz
   drawCropOverlay();
 
   const mode = el("toolMode").value;
-
   if (lassoPoints.length > 1) {
     ctx.save();
     ctx.strokeStyle = mode === "lassoSub" ? "#ff5c70" : "#3ecf8e";
@@ -1276,7 +1457,6 @@ function renderStage() {
     for (let i = 1; i < polyPoints.length; i++) ctx.lineTo(polyPoints[i].x, polyPoints[i].y);
     if (cursorPt) ctx.lineTo(cursorPt.x, cursorPt.y);
     ctx.stroke();
-
     for (const p of polyPoints) {
       ctx.beginPath();
       ctx.arc(p.x, p.y, 3.5, 0, Math.PI * 2);
@@ -1397,7 +1577,6 @@ canvas.addEventListener("pointerdown", (e) => {
 
   const pt = getCanvasPoint(e);
 
-  // Kırpma / Kadraj etkileşimi
   if (mode === "crop" || (cropBox && detectCropHandle(pt))) {
     el("toolMode").value = "crop";
     canvas.setPointerCapture(e.pointerId);
@@ -1426,7 +1605,6 @@ canvas.addEventListener("pointerdown", (e) => {
         const pts = [...polyPoints];
         polyPoints = [];
         commitPolygon(pts, mode === "polySub");
-        log("Çokgen seçim uygulandı.");
         return;
       }
     }
@@ -1438,17 +1616,8 @@ canvas.addEventListener("pointerdown", (e) => {
   canvas.setPointerCapture(e.pointerId);
   isPointerDown = true;
 
-  if (mode === "rectAdd" || mode === "rectSub") {
-    rectStart = pt;
-    renderStage();
-    return;
-  }
-
-  if (mode === "lassoAdd" || mode === "lassoSub") {
-    lassoPoints = [pt];
-    renderStage();
-    return;
-  }
+  if (mode === "rectAdd" || mode === "rectSub") { rectStart = pt; renderStage(); return; }
+  if (mode === "lassoAdd" || mode === "lassoSub") { lassoPoints = [pt]; renderStage(); return; }
 
   if (e.shiftKey && lastBrushAnchor && (mode === "brush" || mode === "erase")) {
     strokeBrush(pt, lastBrushAnchor);
@@ -1465,15 +1634,11 @@ canvas.addEventListener("pointerdown", (e) => {
 
 canvas.addEventListener("dblclick", () => {
   const mode = el("toolMode").value;
-  if (mode === "crop" && cropBox) {
-    applyCropToActiveItem();
-    return;
-  }
+  if (mode === "crop" && cropBox) { applyCropToActiveItem(); return; }
   if ((mode === "polyAdd" || mode === "polySub") && polyPoints.length >= 3) {
     const pts = [...polyPoints];
     polyPoints = [];
     commitPolygon(pts, mode === "polySub");
-    log("Çokgen seçim tamamlandı.");
   }
 });
 
@@ -1481,27 +1646,13 @@ canvas.addEventListener("pointermove", (e) => {
   if (!baseImg) return;
   cursorPt = getCanvasPoint(e);
 
-  // Kadraj tutamaçları üzerinde uygun imleç göster
   if (!isPointerDown && !spacePressed) {
     const h = cropBox ? detectCropHandle(cursorPt) : null;
-    const cursorMap = {
-      move: "move",
-      nw: "nwse-resize",
-      se: "nwse-resize",
-      ne: "nesw-resize",
-      sw: "nesw-resize",
-      n: "ns-resize",
-      s: "ns-resize",
-      w: "ew-resize",
-      e: "ew-resize"
-    };
+    const cursorMap = { move: "move", nw: "nwse-resize", se: "nwse-resize", ne: "nesw-resize", sw: "nesw-resize", n: "ns-resize", s: "ns-resize", w: "ew-resize", e: "ew-resize" };
     canvas.style.cursor = h ? cursorMap[h] : "crosshair";
   }
 
-  if (!isPointerDown) {
-    renderStage();
-    return;
-  }
+  if (!isPointerDown) { renderStage(); return; }
 
   if (panStart) {
     panX = e.clientX - panStart.x;
@@ -1510,23 +1661,11 @@ canvas.addEventListener("pointermove", (e) => {
     return;
   }
 
-  if (cropDrag) {
-    updateCropDrag(cursorPt);
-    return;
-  }
+  if (cropDrag) { updateCropDrag(cursorPt); return; }
 
   const mode = el("toolMode").value;
-  if (mode === "rectAdd" || mode === "rectSub") {
-    renderStage();
-    return;
-  }
-
-  if (mode === "lassoAdd" || mode === "lassoSub") {
-    lassoPoints.push(cursorPt);
-    renderStage();
-    return;
-  }
-
+  if (mode === "rectAdd" || mode === "rectSub") { renderStage(); return; }
+  if (mode === "lassoAdd" || mode === "lassoSub") { lassoPoints.push(cursorPt); renderStage(); return; }
   if (mode === "brush" || mode === "erase") {
     strokeBrush(cursorPt);
     lastBrushAnchor = cursorPt;
@@ -1538,20 +1677,10 @@ function endPointer() {
   if (!isPointerDown) return;
   isPointerDown = false;
 
-  if (panStart) {
-    panStart = null;
-    return;
-  }
-
-  if (cropDrag) {
-    cropDrag = null;
-    syncCropUi();
-    renderStage();
-    return;
-  }
+  if (panStart) { panStart = null; return; }
+  if (cropDrag) { cropDrag = null; syncCropUi(); renderStage(); return; }
 
   const mode = el("toolMode").value;
-
   if ((mode === "rectAdd" || mode === "rectSub") && rectStart && cursorPt) {
     const x = Math.min(rectStart.x, cursorPt.x);
     const y = Math.min(rectStart.y, cursorPt.y);
@@ -1585,12 +1714,9 @@ function endPointer() {
 
 canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", endPointer);
-canvas.addEventListener("pointerleave", () => {
-  cursorPt = null;
-  if (!isPointerDown) renderStage();
-});
+canvas.addEventListener("pointerleave", () => { cursorPt = null; if (!isPointerDown) renderStage(); });
 
-/* ---------------- Gerçek SVG Vektörleştirici (Hızlı RLE) ---------------- */
+/* ---------------- Gerçek SVG Vektörleştirici (RLE) ---------------- */
 function canvasToOptimizedSvg(styledCanvas, maxSvgDim = 720) {
   const scale = Math.min(1, maxSvgDim / Math.max(styledCanvas.width, styledCanvas.height));
   const w = Math.max(1, Math.round(styledCanvas.width * scale));
@@ -1634,14 +1760,12 @@ function canvasToOptimizedSvg(styledCanvas, maxSvgDim = 720) {
   }
 
   const paths = [];
-  for (const [hex, segs] of colorRuns.entries()) {
-    paths.push(`<path fill="${hex}" d="${segs.join("")}"/>`);
-  }
+  for (const [hex, segs] of colorRuns.entries()) paths.push(`<path fill="${hex}" d="${segs.join("")}"/>`);
 
   return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${w} ${h}" width="${styledCanvas.width}" height="${styledCanvas.height}" shape-rendering="crispEdges">\n${paths.join("\n")}\n</svg>`;
 }
 
-/* ---------------- Dışa Aktarım ---------------- */
+/* ---------------- Dışa Aktarım & Panoya Kopyalama ---------------- */
 async function saveFileSmart(subFolder, fileName, blob) {
   if (outputDir && (await verifyPermission(outputDir, true))) {
     await ensureOutputSubdirs();
@@ -1661,36 +1785,37 @@ async function saveFileSmart(subFolder, fileName, blob) {
   return `İndirilenler/${fileName}`;
 }
 
-async function exportCurrent(kind = "styled") {
-  const item = queue[activeIndex];
-  if (!item || !baseImg) return log("Önce bir görsel seçmelisin.");
+async function buildFinalOutputCanvas(kind = "styled") {
+  if (cropBox) await applyCropToActiveItem();
+  if (Math.abs(previewAngleDeg) >= 0.1) await applyGeometryTransform("fineAngle", previewAngleDeg);
 
-  // Açık bekleyen kadraj kutusu varsa kullanıcıyı şaşırtmamak için önce uygula
-  if (cropBox) {
-    await applyCropToActiveItem();
-  }
-
-  const baseName = item.name.replace(/\.[^.]+$/, "").replace(/[^\w\-ğüşöçıİĞÜŞÖÇ]/g, "_");
   const fullRes = el("chkFullRes").checked;
   const outW = fullRes ? baseImg.naturalWidth : workW;
   const outH = fullRes ? baseImg.naturalHeight : workH;
   const cfg = getSettings();
 
-  if (kind === "masked") {
-    const cleanCfg = { ...cfg, styleMode: "clean", bgMode: "transparent" };
-    const c = renderStyledResult(baseImg, maskCanvas, outW, outH, cleanCfg);
-    const blob = await new Promise((r) => c.toBlob(r, "image/png"));
-    const target = await saveFileSmart("masked", `${baseName}_masked.png`, blob);
-    item.status = "Maskelendi";
-    item.done = true;
-    renderQueue();
-    log(`Kaydedildi: ${target}`);
-    return;
+  const effectiveCfg = kind === "masked"
+    ? { ...cfg, styleMode: "clean", bgMode: "transparent", outlineWidth: 0 }
+    : cfg;
+
+  let c = renderStyledResult(baseImg, maskCanvas, outW, outH, effectiveCfg);
+
+  if (el("chkAutoTrimExport")?.checked) {
+    const pad = Number(el("trimPadding")?.value || 12);
+    c = trimCanvasTransparentBounds(c, pad);
   }
+  return { canvasOut: c, cfg: effectiveCfg };
+}
+
+async function exportCurrent(kind = "styled") {
+  const item = queue[activeIndex];
+  if (!item || !baseImg) return log("Önce bir görsel seçmelisin.");
+
+  const baseName = item.name.replace(/\.[^.]+$/, "").replace(/[^\w\-ğüşöçıİĞÜŞÖÇ]/g, "_");
+  const { canvasOut, cfg } = await buildFinalOutputCanvas(kind);
 
   if (kind === "svg") {
-    const c = renderStyledResult(baseImg, maskCanvas, workW, workH, cfg);
-    const svgText = canvasToOptimizedSvg(c);
+    const svgText = canvasToOptimizedSvg(canvasOut);
     const blob = new Blob([svgText], { type: "image/svg+xml;charset=utf-8" });
     const target = await saveFileSmart("svg", `${baseName}_${cfg.styleMode}.svg`, blob);
     item.status = "SVG Bitti";
@@ -1700,22 +1825,55 @@ async function exportCurrent(kind = "styled") {
     return;
   }
 
-  const c = renderStyledResult(baseImg, maskCanvas, outW, outH, cfg);
-  const blob = await new Promise((r) => c.toBlob(r, "image/png"));
-  const target = await saveFileSmart("styled", `${baseName}_${cfg.styleMode}.png`, blob);
-  item.status = "Bitti";
+  const fmt = kind === "masked" ? "png" : (el("exportFormat")?.value || "png");
+  let mime = "image/png";
+  let ext = "png";
+  let finalCanvas = canvasOut;
+
+  if (fmt === "webp") {
+    mime = "image/webp";
+    ext = "webp";
+  } else if (fmt === "jpeg") {
+    mime = "image/jpeg";
+    ext = "jpg";
+    // JPG şeffaflık desteklemediği için şeffafsa beyaz zemin bas
+    const jpgC = document.createElement("canvas");
+    jpgC.width = canvasOut.width;
+    jpgC.height = canvasOut.height;
+    const jctx = jpgC.getContext("2d");
+    jctx.fillStyle = "#ffffff";
+    jctx.fillRect(0, 0, jpgC.width, jpgC.height);
+    jctx.drawImage(canvasOut, 0, 0);
+    finalCanvas = jpgC;
+  }
+
+  const blob = await new Promise((r) => finalCanvas.toBlob(r, mime, 0.92));
+  const folder = kind === "masked" ? "masked" : "styled";
+  const suffix = kind === "masked" ? "masked" : cfg.styleMode;
+  const target = await saveFileSmart(folder, `${baseName}_${suffix}.${ext}`, blob);
+
+  item.status = kind === "masked" ? "Maskelendi" : "Bitti";
   item.done = true;
   renderQueue();
-  log(`Çıktı kaydedildi: ${target}`);
+  log(`Kaydedildi (${finalCanvas.width}x${finalCanvas.height}): ${target}`);
+}
+
+async function copyOutputToClipboard() {
+  if (!baseImg) return log("Önce bir görsel seçmelisin.");
+  try {
+    const { canvasOut } = await buildFinalOutputCanvas("styled");
+    const blob = await new Promise((r) => canvasOut.toBlob(r, "image/png"));
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": blob })]);
+    log("İşlenmiş görsel panoya kopyalandı! İstediğin uygulamaya Ctrl+V ile yapıştırabilirsin.");
+  } catch {
+    log("Pano kopyalama izni alınamadı (HTTPS veya tarayıcı izni gerekir).");
+  }
 }
 
 /* ---------------- Preset Yönetimi ---------------- */
 function loadCustomPresets() {
-  try {
-    return JSON.parse(localStorage.getItem("sahne_studyo_presets") || "{}");
-  } catch {
-    return {};
-  }
+  try { return JSON.parse(localStorage.getItem("sahne_studyo_presets_v4") || "{}"); }
+  catch { return {}; }
 }
 
 function refreshPresetDropdown() {
@@ -1738,6 +1896,8 @@ function applyPresetObject(p) {
   el("edgeThickness").value = p.edgeThickness;
   el("colorLevels").value = p.colorLevels;
   el("contrastVal").value = p.contrastVal;
+  if (el("outlineWidth") && p.outlineWidth !== undefined) el("outlineWidth").value = p.outlineWidth;
+  if (el("outlineColor") && p.outlineColor) el("outlineColor").value = p.outlineColor;
   el("bgMode").value = p.bgMode;
   syncSliderLabels();
   renderStage();
@@ -1746,8 +1906,8 @@ function applyPresetObject(p) {
 /* ---------------- Arayüz Bağlantıları ---------------- */
 function syncSliderLabels() {
   el("valBrush").textContent = el("brushSize").value;
-  if (el("valWandTol") && el("wandTolerance")) el("valWandTol").textContent = el("wandTolerance").value;
-  if (el("valMorphPx") && el("morphRadius")) el("valMorphPx").textContent = `${el("morphRadius").value}px`;
+  if (el("valWandTol")) el("valWandTol").textContent = el("wandTolerance").value;
+  if (el("valMorphPx")) el("valMorphPx").textContent = `${el("morphRadius").value}px`;
   el("valFeather").textContent = el("maskFeather").value;
   el("valGhost").textContent = `${el("ghostOpacity").value}%`;
   el("valSplit").textContent = `${el("splitRange").value}%`;
@@ -1755,6 +1915,8 @@ function syncSliderLabels() {
   el("valThick").textContent = el("edgeThickness").value;
   el("valLevels").textContent = el("colorLevels").value;
   el("valContrast").textContent = `${el("contrastVal").value}%`;
+  if (el("valOutline")) el("valOutline").textContent = `${el("outlineWidth").value}px`;
+  if (el("valTrimPad")) el("valTrimPad").textContent = `${el("trimPadding").value}px`;
 }
 
 function addFilesToQueue(files) {
@@ -1849,10 +2011,7 @@ function bindEvents() {
   };
 
   el("btnClearQueue").onclick = () => {
-    if (isBatchAiRunning) {
-      cancelBatchAi = true;
-      return log("Önce çalışan toplu AI işlemi durduruluyor...");
-    }
+    if (isBatchAiRunning) { cancelBatchAi = true; return; }
     queue = [];
     activeIndex = -1;
     baseImg = null;
@@ -1865,39 +2024,50 @@ function bindEvents() {
   };
 
   el("toolMode").onchange = () => {
-    if (el("toolMode").value === "crop" && !cropBox && baseImg) {
-      initCropBox();
-    } else {
-      syncCropUi();
-      renderStage();
-    }
+    if (el("toolMode").value === "crop" && !cropBox && baseImg) initCropBox();
+    else { syncCropUi(); renderStage(); }
   };
 
-  // Kırpma / Kadraj çubuğu butonları
-  if (el("cropRatio")) {
-    el("cropRatio").onchange = () => {
-      if (!cropBox && baseImg) initCropBox();
-      else reshapeCropBoxToRatio();
-    };
-  }
-  if (el("btnStartCrop")) el("btnStartCrop").onclick = initCropBox;
-  if (el("btnApplyCrop")) el("btnApplyCrop").onclick = applyCropToActiveItem;
-  if (el("btnCancelCrop")) el("btnCancelCrop").onclick = cancelCropBox;
-  if (el("btnResetOriginal")) el("btnResetOriginal").onclick = resetOriginalImage;
+  // Kadraj, Toplu Oran, Auto-Trim ve Döndürme/Ayna bağlantıları
+  el("cropRatio").onchange = () => {
+    if (!cropBox && baseImg) initCropBox();
+    else reshapeCropBoxToRatio();
+  };
+  el("btnStartCrop").onclick = initCropBox;
+  el("btnApplyCrop").onclick = () => applyCropToActiveItem("Kırpıldı");
+  el("btnCancelCrop").onclick = cancelCropBox;
+  el("btnBatchRatioCrop").onclick = applyRatioCropToAllQueue;
+  el("btnAutoTrimNow").onclick = autoTrimActiveStage;
+  el("btnResetOriginal").onclick = resetOriginalImage;
 
-  if (el("btnAiSegment")) el("btnAiSegment").onclick = runAiAutoMask;
-  if (el("btnBatchAi")) el("btnBatchAi").onclick = (e) => runBatchAiMask(Boolean(e.shiftKey));
+  el("btnRotLeft").onclick = () => applyGeometryTransform("rot270");
+  el("btnRotRight").onclick = () => applyGeometryTransform("rot90");
+  el("btnFlipH").onclick = () => applyGeometryTransform("flipH");
+  el("btnFlipV").onclick = () => applyGeometryTransform("flipV");
+
+  el("fineAngle").oninput = () => {
+    previewAngleDeg = Number(el("fineAngle").value);
+    el("valFineAngle").textContent = `${previewAngleDeg}°`;
+    el("btnApplyFineAngle").disabled = Math.abs(previewAngleDeg) < 0.1;
+    renderStage();
+  };
+  el("btnApplyFineAngle").onclick = () => applyGeometryTransform("fineAngle", previewAngleDeg);
+
+  // AI ve Maske butonları
+  el("btnAiSegment").onclick = runAiAutoMask;
+  el("btnBatchAi").onclick = (e) => runBatchAiMask(Boolean(e.shiftKey), false);
+  el("btnAutoPipeline").onclick = () => runBatchAiMask(false, true);
 
   el("btnUndoMask").onclick = undoMask;
   el("btnRedoMask").onclick = redoMask;
   el("btnFillMask").onclick = fillMaskAll;
   el("btnClearMask").onclick = clearMaskAll;
   el("btnInvertMask").onclick = invertMask;
-  if (el("btnFillHoles")) el("btnFillHoles").onclick = () => fillMaskHoles(4500);
+  el("btnFillHoles").onclick = () => fillMaskHoles(4500);
   el("btnCleanNoise").onclick = () => cleanMaskIslands(180);
-  if (el("btnShrinkMask")) el("btnShrinkMask").onclick = () => morphMask("shrink");
-  if (el("btnExpandMask")) el("btnExpandMask").onclick = () => morphMask("expand");
-  if (el("chkMaskOverlay")) el("chkMaskOverlay").onchange = renderStage;
+  el("btnShrinkMask").onclick = () => morphMask("shrink");
+  el("btnExpandMask").onclick = () => morphMask("expand");
+  el("chkMaskOverlay").onchange = renderStage;
 
   el("btnZoomIn").onclick = () => { zoomLevel = Math.min(5, zoomLevel + 0.25); applyCanvasTransform(); };
   el("btnZoomOut").onclick = () => { zoomLevel = Math.max(0.25, zoomLevel - 0.25); applyCanvasTransform(); };
@@ -1905,11 +2075,13 @@ function bindEvents() {
 
   [
     "brushSize", "wandTolerance", "morphRadius", "maskFeather", "ghostOpacity", "splitRange",
-    "styleMode", "edgeThreshold", "edgeThickness", "colorLevels", "contrastVal", "bgMode"
+    "styleMode", "edgeThreshold", "edgeThickness", "colorLevels", "contrastVal",
+    "outlineWidth", "outlineColor", "bgMode", "bgCustomColor", "trimPadding"
   ].forEach((id) => {
     const node = el(id);
     if (!node) return;
     node.addEventListener("input", () => {
+      if (id === "bgCustomColor") el("bgMode").value = "custom";
       syncSliderLabels();
       renderStage();
     });
@@ -1918,12 +2090,8 @@ function bindEvents() {
   el("presetSelect").onchange = (e) => {
     const v = e.target.value;
     if (!v) return;
-    if (v.startsWith("custom:")) {
-      const custom = loadCustomPresets();
-      applyPresetObject(custom[v.slice(7)]);
-    } else {
-      applyPresetObject(BUILTIN_PRESETS[v]);
-    }
+    if (v.startsWith("custom:")) applyPresetObject(loadCustomPresets()[v.slice(7)]);
+    else applyPresetObject(BUILTIN_PRESETS[v]);
   };
 
   el("btnSavePreset").onclick = () => {
@@ -1936,9 +2104,11 @@ function bindEvents() {
       edgeThickness: Number(el("edgeThickness").value),
       colorLevels: Number(el("colorLevels").value),
       contrastVal: Number(el("contrastVal").value),
+      outlineWidth: Number(el("outlineWidth").value),
+      outlineColor: el("outlineColor").value,
       bgMode: el("bgMode").value
     };
-    localStorage.setItem("sahne_studyo_presets", JSON.stringify(custom));
+    localStorage.setItem("sahne_studyo_presets_v4", JSON.stringify(custom));
     refreshPresetDropdown();
     el("presetSelect").value = `custom:${name}`;
     log(`Reçete kaydedildi: ${name}`);
@@ -1947,15 +2117,15 @@ function bindEvents() {
   el("btnSaveMasked").onclick = () => exportCurrent("masked");
   el("btnSaveStyled").onclick = () => exportCurrent("styled");
   el("btnSaveSvg").onclick = () => exportCurrent("svg");
+  el("btnCopyClipboard").onclick = copyOutputToClipboard;
 
   el("btnBatchExport").onclick = async () => {
-    if (!queue.length) return;
-    if (isBatchAiRunning) return log("Toplu AI maskeleme bitmeden toplu dışa aktarım başlatılamaz.");
+    if (!queue.length || isBatchAiRunning) return;
     log("Toplu kayıt başladı...");
     for (let i = 0; i < queue.length; i++) {
       if (queue[i].corsError) continue;
       await selectItem(i);
-      await new Promise((r) => setTimeout(r, 90));
+      await new Promise((r) => setTimeout(r, 70));
       await exportCurrent("styled");
     }
     log("Kuyruktaki tüm görseller kaydedildi.");
@@ -1965,8 +2135,7 @@ function bindEvents() {
 window.addEventListener("paste", (e) => {
   const item = [...(e.clipboardData?.items || [])].find((i) => i.type.startsWith("image/"));
   if (!item) return;
-  const file = item.getAsFile();
-  const blobUrl = URL.createObjectURL(file);
+  const blobUrl = URL.createObjectURL(item.getAsFile());
 
   if (pendingCorsIndex >= 0 && queue[pendingCorsIndex]) {
     queue[pendingCorsIndex].url = blobUrl;
@@ -1990,16 +2159,9 @@ window.addEventListener("keydown", (e) => {
   if (tag === "TEXTAREA" || tag === "INPUT") return;
 
   if (e.key === "Escape") {
-    if (cropBox) {
-      cancelCropBox();
-      log("Kadraj kutusu kapatıldı.");
-      return;
-    }
-    polyPoints = [];
-    lassoPoints = [];
-    rectStart = null;
+    if (cropBox) { cancelCropBox(); return; }
+    polyPoints = []; lassoPoints = []; rectStart = null;
     renderStage();
-    log("Aktif seçim iptal edildi.");
     return;
   }
 
@@ -2013,8 +2175,7 @@ window.addEventListener("keydown", (e) => {
   const key = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && key === "z") {
     e.preventDefault();
-    if (e.shiftKey) redoMask();
-    else undoMask();
+    if (e.shiftKey) redoMask(); else undoMask();
     return;
   }
   if ((e.ctrlKey || e.metaKey) && key === "y") {
@@ -2023,29 +2184,16 @@ window.addEventListener("keydown", (e) => {
     return;
   }
 
-  if (key === "c") {
-    initCropBox();
-    return;
-  }
+  if (key === "c") { initCropBox(); return; }
+  if (key === "x") { autoTrimActiveStage(); return; }
 
-  const map = {
-    b: "brush",
-    e: "erase",
-    w: "wand",
-    p: "polyAdd",
-    o: "polySub",
-    l: "lassoAdd",
-    k: "lassoSub",
-    r: "rectAdd",
-    t: "rectSub"
-  };
-
+  const map = { b: "brush", e: "erase", w: "wand", p: "polyAdd", o: "polySub", l: "lassoAdd", k: "lassoSub", r: "rectAdd", t: "rectSub" };
   if (map[key]) {
     el("toolMode").value = map[key];
     polyPoints = [];
     syncCropUi();
     renderStage();
-  } else if (key === "m" && el("chkMaskOverlay")) {
+  } else if (key === "m") {
     el("chkMaskOverlay").checked = !el("chkMaskOverlay").checked;
     renderStage();
   } else if (e.key === ",") {
@@ -2062,10 +2210,7 @@ window.addEventListener("keydown", (e) => {
     renderStage();
   } else if (e.key === "Enter") {
     e.preventDefault();
-    if (cropBox) {
-      applyCropToActiveItem();
-      return;
-    }
+    if (cropBox) { applyCropToActiveItem("Kırpıldı"); return; }
     if (polyPoints.length >= 3) {
       const mode = el("toolMode").value;
       const pts = [...polyPoints];
